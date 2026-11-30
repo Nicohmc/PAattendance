@@ -348,8 +348,12 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2.5">
+        <button onclick="openFloatingBonusWidget()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-bold text-xs sm:text-sm shadow-sm flex items-center gap-1.5 transition" title="在播放全螢幕簡報時永遠置頂顯示">
+          <i class="fa-solid fa-up-right-from-square"></i>
+          <span>置頂懸浮小工具</span>
+        </button>
         <input id="bonusReasonInput" type="text" placeholder="輸入加分事由 (例：隨堂搶答、秩序優良)" value="課堂表現加分"
-               class="bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-slate-800 focus:outline-none focus:border-blue-500 w-52 sm:w-64">
+               class="bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-slate-800 focus:outline-none focus:border-blue-500 w-44 sm:w-56">
         <button onclick="resetBonusDraft()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm transition">
           <i class="fa-solid fa-rotate-left mr-1"></i> 歸零重計
         </button>
@@ -763,265 +767,321 @@
       if (!isAudioInitialized && window.Tone) {
         try {
           Tone.start();
-          synth = new Tone.PolySynth(Tone.Synth, {
-            oscillator: { type: 'triangle' },
-            envelope: { attack: 0.005, decay: 0.1, sustain: 0.3, release: 1 }
-          }).toDestination();
-          synth.volume.value = -6;
+          synth = new Tone.PolySynth(Tone.Synth).toDestination();
+          synth.volume.value = -8;
           isAudioInitialized = true;
         } catch (e) {
-          console.warn('音訊初始化受限', e);
+          console.warn('音效初始化略過:', e);
         }
       }
     }
 
+    function playBeep(type = 'checkin') {
+      if (!isSoundEnabled) return;
+      initAudio();
+      if (!synth) return;
+      try {
+        const now = Tone.now();
+        if (type === 'checkin') {
+          synth.triggerAttackRelease(['C5', 'E5'], '16n', now);
+        } else if (type === 'uncheck') {
+          synth.triggerAttackRelease('A3', '32n', now);
+        } else if (type === 'finish') {
+          synth.triggerAttackRelease(['C5', 'E5', 'G5', 'C6'], '8n', now);
+        } else if (type === 'leave') {
+          synth.triggerAttackRelease(['D4', 'F4'], '16n', now);
+        }
+      } catch (e) {}
+    }
+
     /**
      * ==========================================
-     * B. 系統初始化與分頁加載
+     * B. 頁面載入與初始化
      * ==========================================
      */
-    window.onload = function () {
+    window.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('gasUrlInput').value = gasWebAppUrl;
       if (isGasNative) {
-        // (1) 原生 Apps Script 環境：自動連線，完全不需要貼網址！
-        updateSyncIndicator('SYNCING', '原生連線試算表中...');
-        fetchClassesNative();
+        updateSyncIndicator('ONLINE', '已原生同步試算表');
+        fetchClassesFromGAS();
       } else if (gasWebAppUrl) {
-        // (2) 外部檔案模式，且已設定過網址
-        document.getElementById('gasUrlInput').value = gasWebAppUrl;
-        updateSyncIndicator('ONLINE', '已連接試算表');
         fetchClassesFromGAS();
       } else {
-        // (3) 離線示範模式
-        updateSyncIndicator('LOCAL', '示範資料模式 (點擊設定)');
         renderClassTabs();
         loadClassData(currentClass);
       }
-    };
+    });
 
-    // 渲染頂部班級切換按鈕
+    /**
+     * ==========================================
+     * C. 班級與名冊資料載入 (支援 GAS 與離線示範)
+     * ==========================================
+     */
+    async function fetchClassesFromGAS() {
+      updateSyncIndicator('SYNCING', '同步班級清單中...');
+      if (isGasNative) {
+        google.script.run
+          .withSuccessHandler(res => {
+            if (res && res.status === 'success' && res.classes.length > 0) {
+              activeClasses = res.classes;
+              if (!activeClasses.includes(currentClass)) currentClass = activeClasses[0];
+              updateSyncIndicator('ONLINE', '已原生同步試算表');
+              renderClassTabs();
+              loadClassData(currentClass);
+            }
+          })
+          .withFailureHandler(() => {
+            updateSyncIndicator('OFFLINE', '原生連線失敗');
+            renderClassTabs();
+            loadClassData(currentClass);
+          })
+          .apiGetClasses();
+        return;
+      }
+
+      try {
+        const res = await fetch(`${gasWebAppUrl}?action=getClasses`);
+        const json = await res.json();
+        if (json.status === 'success' && json.classes && json.classes.length > 0) {
+          activeClasses = json.classes;
+          if (!activeClasses.includes(currentClass)) currentClass = activeClasses[0];
+          updateSyncIndicator('ONLINE', '已同步 Google 試算表');
+          renderClassTabs();
+          loadClassData(currentClass);
+        } else {
+          throw new Error('無有效班級資料');
+        }
+      } catch (err) {
+        console.warn('無法取得雲端班級清單，使用預設資料:', err);
+        updateSyncIndicator('OFFLINE', '離線示範模式');
+        renderClassTabs();
+        loadClassData(currentClass);
+      }
+    }
+
     function renderClassTabs() {
       const container = document.getElementById('classTabsContainer');
-      container.innerHTML = '';
-
-      activeClasses.forEach(cls => {
-        const btn = document.createElement('button');
+      container.innerHTML = activeClasses.map(cls => {
         const isActive = cls === currentClass;
-        btn.className = `px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition flex items-center gap-1.5 ${
-          isActive
-            ? 'bg-blue-600 text-white shadow-sm'
-            : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
-        }`;
-        btn.innerHTML = `<i class="fa-solid fa-users text-xs opacity-75"></i> <span>${cls} 班</span>`;
-        btn.onclick = () => switchClass(cls);
-        container.appendChild(btn);
-      });
+        return `
+          <button onclick="switchClass('${cls}')"
+            class="px-3.5 py-1.5 rounded-xl font-black text-xs sm:text-sm transition shrink-0 ${
+              isActive
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+            }">
+            ${cls} 班
+          </button>
+        `;
+      }).join('');
     }
 
-    // 切換當前班級
-    function switchClass(className) {
-      if (className === currentClass) return;
-      currentClass = className;
+    function switchClass(cls) {
+      if (cls === currentClass) return;
+      currentClass = cls;
       renderClassTabs();
-      resetBonusDraft(true);
-      
-      if (isGasNative) {
-        fetchRosterNative(className);
-      } else if (gasWebAppUrl) {
-        fetchRosterFromGAS(className);
-      } else {
-        loadClassData(className);
-      }
+      document.getElementById('bonusClassTitle').innerText = `${cls} 班`;
+      document.getElementById('statsClassTitle').innerText = `${cls} 班`;
+      syncFloatingWidgetUI();
 
       if (currentViewMode === 'stats') {
-        loadSemesterStats(className);
+        loadSemesterStats(cls);
+      } else {
+        loadClassData(cls);
       }
-      showToast(`已切換至 ${className} 班`, 'info');
     }
 
-    // 切換主畫面分頁視圖 (點名看板 / 小組加分 / 學期加分統計)
-    function switchViewMode(mode) {
-      currentViewMode = mode;
-
-      // 更新導覽按鈕樣式
-      ['rollcall', 'bonus', 'stats'].forEach(m => {
-        const tabBtn = document.getElementById(`navTab-${m}`);
-        if (m === mode) {
-          tabBtn.className = 'px-2.5 sm:px-3 py-1 rounded-lg text-xs sm:text-sm font-bold bg-white text-blue-600 shadow-sm transition flex items-center gap-1.5';
-        } else {
-          tabBtn.className = 'px-2.5 sm:px-3 py-1 rounded-lg text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5';
-        }
-      });
-
-      // 切換顯示區域
-      document.getElementById('view-rollcall').classList.toggle('hidden', mode !== 'rollcall');
-      document.getElementById('rollcallSubToolbar').classList.toggle('hidden', mode !== 'rollcall');
-      document.getElementById('headerUploadRollcallBtn').classList.toggle('hidden', mode !== 'rollcall');
-
-      const bonusView = document.getElementById('view-bonus');
-      if (mode === 'bonus') {
-        bonusView.classList.remove('hidden');
-        bonusView.classList.add('flex');
-        document.getElementById('bonusClassTitle').innerText = `${currentClass} 班`;
-      } else {
-        bonusView.classList.add('hidden');
-        bonusView.classList.remove('flex');
-      }
-
-      const statsView = document.getElementById('view-stats');
-      if (mode === 'stats') {
-        statsView.classList.remove('hidden');
-        statsView.classList.add('flex');
+    function refreshCurrentClassRoster() {
+      if (currentViewMode === 'stats') {
         loadSemesterStats(currentClass);
       } else {
-        statsView.classList.add('hidden');
-        statsView.classList.remove('flex');
+        loadClassData(currentClass);
+        showToast(`已重新整理 ${currentClass} 班資料`, 'info');
       }
     }
 
-    // 載入班級資料 (本地模式)
-    function loadClassData(className) {
-      // 深度拷貝避免污染
-      const template = MOCK_DATABASE[className] || MOCK_DATABASE['701'];
-      currentStudents = JSON.parse(JSON.stringify(template));
-      resetRaceState();
-      renderAllTeamGrids();
-    }
-
-    // 重設競賽運行狀態
-    function resetRaceState() {
+    async function loadClassData(className) {
       teamFinishQueue = [];
       teamFinishTimestamps = { BLUE: null, GREEN: null, PINK: null, YELLOW: null };
-      
-      // 清空所有卡片的高光樣式與名次標籤
-      ['BLUE', 'GREEN', 'PINK', 'YELLOW'].forEach(t => {
-        const card = document.getElementById(`card-${t}`);
-        if (card) card.classList.remove('winner-glow', 'border-amber-400');
-        
-        const badge = document.getElementById(`badge-rank-${t}`);
-        if (badge) {
-          badge.className = 'hidden';
-          badge.innerText = '';
+
+      if (isGasNative) {
+        updateSyncIndicator('SYNCING', `載入 ${className} 班名單...`);
+        google.script.run
+          .withSuccessHandler(res => {
+            if (res && res.status === 'success') {
+              currentStudents = (res.students || []).map(s => ({
+                ...s,
+                status: '未到',
+                checkInTime: null
+              }));
+              updateSyncIndicator('ONLINE', '已原生同步試算表');
+              renderAllTeams();
+            }
+          })
+          .withFailureHandler(() => {
+            useMockClassData(className);
+          })
+          .apiGetRoster(className);
+        return;
+      }
+
+      if (gasWebAppUrl) {
+        updateSyncIndicator('SYNCING', `載入 ${className} 班名單...`);
+        try {
+          const res = await fetch(`${gasWebAppUrl}?action=getRoster&class=${encodeURIComponent(className)}`);
+          const json = await res.json();
+          if (json.status === 'success') {
+            currentStudents = (json.students || []).map(s => ({
+              ...s,
+              status: '未到',
+              checkInTime: null
+            }));
+            updateSyncIndicator('ONLINE', '已同步 Google 試算表');
+            renderAllTeams();
+            return;
+          }
+        } catch (err) {
+          console.warn('讀取雲端名單失敗，改用預設資料:', err);
         }
+      }
 
-        const timeSpan = document.getElementById(`time-${t}`);
-        if (timeSpan) timeSpan.innerText = '';
-      });
+      useMockClassData(className);
+    }
 
-      updateRankTicker();
+    function useMockClassData(className) {
+      const source = MOCK_DATABASE[className] || MOCK_DATABASE['701'];
+      currentStudents = source.map(s => ({
+        ...s,
+        status: '未到',
+        checkInTime: null
+      }));
+      renderAllTeams();
     }
 
     /**
      * ==========================================
-     * C. 渲染四大象限學生圓圈按鈕
+     * D. 2x2 四象限點名渲染與強制雙排排版
      * ==========================================
      */
-    function renderAllTeamGrids() {
+    function renderAllTeams() {
       ['BLUE', 'GREEN', 'PINK', 'YELLOW'].forEach(teamId => {
-        renderTeamGrid(teamId);
+        renderSingleTeam(teamId);
       });
-      checkAllTeamsProgress();
+      updateTeamStatsAndRanks();
     }
 
-    function renderTeamGrid(teamId) {
-      const container = document.getElementById(`grid-${teamId}`);
-      if (!container) return;
-      container.innerHTML = '';
+    function renderSingleTeam(teamId) {
+      const gridEl = document.getElementById(`grid-${teamId}`);
+      const teamCfg = TEAMS[teamId];
+      const members = currentStudents
+        .filter(s => s.team === teamId)
+        .sort((a, b) => a.seatNo - b.seatNo);
 
-      const students = currentStudents.filter(s => s.team === teamId);
-      const teamMeta = TEAMS[teamId];
+      if (members.length === 0) {
+        gridEl.innerHTML = `<div class="text-center text-slate-400 text-xs py-6">本組尚無學生資料</div>`;
+        return;
+      }
 
-      // 強制分組：第一排最多 4 位同學，其餘安排於第二排
-      const row1Students = students.slice(0, 4);
-      const row2Students = students.slice(4);
+      // 強制兩排：第 1 排最多 4 位，剩餘全部放在第 2 排
+      const row1 = members.slice(0, 4);
+      const row2 = members.slice(4);
 
-      // 建立單一學生卡片
-      const createStudentBadge = (student) => {
-        const badge = document.createElement('div');
-        
-        let statusStyle = '';
-        let statusBadgeIcon = '';
-        let timeLabel = '';
+      const renderRowHtml = (rowList) => {
+        const cols = Math.max(4, rowList.length);
+        return `
+          <div class="grid gap-2 sm:gap-2.5" style="grid-template-columns: repeat(${cols}, minmax(0, 1fr));">
+            ${rowList.map(st => renderStudentBadgeHtml(st, teamCfg)).join('')}
+          </div>
+        `;
+      };
 
-        if (student.status === '出席') {
-          // 已出席狀態：實心填滿代表色
-          statusStyle = `${teamMeta.badgeBg} text-white shadow-md scale-100 ring-2 ring-slate-200`;
-          statusBadgeIcon = `<span class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-white text-emerald-600 flex items-center justify-center text-xs font-black shadow"><i class="fa-solid fa-check"></i></span>`;
-          if (student.checkInTime) {
-            timeLabel = `<span class="text-[10px] font-mono tracking-tighter opacity-90 -mt-0.5">${student.checkInTime}</span>`;
-          }
-        } else if (student.status === '請假') {
-          // 請假狀態：淺灰底虛線框
-          statusStyle = `bg-slate-100 border-2 border-dashed border-slate-400 text-slate-400 opacity-70`;
-          statusBadgeIcon = `<span class="absolute -top-1.5 -right-1.5 px-1.5 py-0.2 rounded-full bg-amber-500 text-white text-[10px] font-black shadow">假</span>`;
-          timeLabel = `<span class="text-[10px] font-mono text-amber-600 font-semibold">免計分母</span>`;
-        } else {
-          // 未到狀態 (白底深字，專屬組別彩色邊框)
-          statusStyle = `bg-white border-2 ${teamMeta.badgeBorder} text-slate-800 hover:bg-slate-50 hover:scale-105 active:scale-95 shadow-sm`;
-          timeLabel = `<span class="text-[10px] text-slate-400 truncate max-w-[50px]">${student.note || '未簽到'}</span>`;
-        }
+      let html = renderRowHtml(row1);
+      if (row2.length > 0) {
+        html += renderRowHtml(row2);
+      }
+      gridEl.innerHTML = html;
+    }
 
-        // 專屬「假」小圈圈獨立按鈕樣式
-        let leaveBtnStyle = '';
-        if (student.status === '請假') {
-          leaveBtnStyle = 'bg-amber-500 text-white ring-2 ring-amber-300 font-black shadow-sm';
-        } else if (student.status === '出席') {
-          leaveBtnStyle = 'bg-white/90 hover:bg-white text-amber-700 hover:text-amber-800 border border-amber-200 shadow-sm';
-        } else {
-          leaveBtnStyle = 'bg-amber-50 hover:bg-amber-100 text-amber-700 hover:text-amber-800 border border-amber-200 shadow-sm';
-        }
+    function renderStudentBadgeHtml(student, teamCfg) {
+      const isChecked = student.status === '出席';
+      const isLeave = student.status === '請假';
 
-        badge.className = `relative cursor-pointer transition-all duration-200 flex flex-col items-center justify-center rounded-2xl w-full min-w-0 h-16 sm:h-20 md:h-22 p-1 badge-pop ${statusStyle}`;
-        
-        badge.innerHTML = `
-          ${statusBadgeIcon}
-          <span class="text-base sm:text-xl font-black tracking-tight leading-none">${String(student.seatNo).padStart(2, '0')}</span>
-          <div class="flex items-center justify-center gap-1 mt-1 max-w-full px-1">
-            <span class="text-xs sm:text-sm font-semibold truncate max-w-[38px] sm:max-w-[52px]">${student.name}</span>
-            <button type="button" 
-                    title="點擊標記/取消請假"
-                    onclick="event.stopPropagation(); quickToggleLeave(${student.seatNo})"
-                    class="w-4.5 h-4.5 sm:w-5.5 sm:h-5.5 rounded-full text-[10px] sm:text-xs flex items-center justify-center shrink-0 transition active:scale-90 ${leaveBtnStyle}">
+      let circleClasses = 'bg-white text-slate-800 border-2 ' + teamCfg.badgeBorder + ' hover:scale-105';
+      let subText = '點擊簽到';
+      let checkBadge = '';
+
+      if (isChecked) {
+        circleClasses = `${teamCfg.badgeBg} text-white border-2 border-white shadow-md badge-pop`;
+        subText = student.checkInTime || '已到';
+        checkBadge = `<span class="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 text-white text-[10px] flex items-center justify-center border-2 border-white shadow"><i class="fa-solid fa-check"></i></span>`;
+      } else if (isLeave) {
+        circleClasses = 'bg-slate-100 text-slate-400 border-2 border-dashed border-amber-400 opacity-75';
+        subText = '請假免計';
+      }
+
+      const leaveBtnClass = isLeave
+        ? 'bg-amber-500 text-white border-amber-600 shadow-sm'
+        : 'bg-slate-100 hover:bg-amber-100 text-slate-500 hover:text-amber-700 border-slate-300';
+
+      return `
+        <div onclick="handleStudentClick(${student.seatNo})"
+             oncontextmenu="event.preventDefault(); openStudentActionModal(${student.seatNo});"
+             class="flex flex-col items-center justify-center p-1.5 rounded-xl cursor-pointer transition hover:bg-slate-50/80">
+          <!-- 圓圈座號按鈕 -->
+          <div class="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center font-black text-lg sm:text-xl transition-all ${circleClasses}">
+            ${String(student.seatNo).padStart(2, '0')}
+            ${checkBadge}
+          </div>
+          <!-- 學生名字 + 專屬「假」小圈圈按鈕 -->
+          <div class="mt-1.5 flex items-center justify-center gap-1 max-w-full">
+            <span class="text-xs sm:text-sm font-bold truncate ${isLeave ? 'line-through text-slate-400' : 'text-slate-800'}">
+              ${student.name}
+            </span>
+            <button type="button"
+              onclick="event.stopPropagation(); toggleQuickLeave(${student.seatNo});"
+              title="點擊切換請假狀態"
+              class="w-5 h-5 rounded-full border text-[10px] font-black flex items-center justify-center shrink-0 transition active:scale-90 ${leaveBtnClass}">
               假
             </button>
           </div>
-          ${timeLabel}
-        `;
-
-        badge.onclick = (e) => handleStudentBadgeClick(student);
-        badge.oncontextmenu = (e) => {
-          e.preventDefault();
-          openStudentActionModal(student);
-        };
-
-        return badge;
-      };
-
-      // 第 1 排：固定最多 4 位同學 (採用 4 欄格位對齊)
-      if (row1Students.length > 0) {
-        const row1 = document.createElement('div');
-        row1.className = 'grid grid-cols-4 gap-2 sm:gap-3 w-full shrink-0';
-        row1Students.forEach(s => row1.appendChild(createStudentBadge(s)));
-        container.appendChild(row1);
-      }
-
-      // 第 2 排：放置剩餘所有同學 (若 <= 4 人則維持 4 欄寬度與上方對齊；若超過 4 人則自適應塞在第 2 排不換行)
-      if (row2Students.length > 0) {
-        const row2 = document.createElement('div');
-        const cols = Math.max(4, row2Students.length);
-        row2.className = 'grid gap-2 sm:gap-3 w-full shrink-0';
-        row2.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-        row2Students.forEach(s => row2.appendChild(createStudentBadge(s)));
-        container.appendChild(row2);
-      }
+          <!-- 時間 / 狀態小字 -->
+          <span class="text-[10px] font-mono mt-0.5 ${isChecked ? 'text-emerald-600 font-bold' : isLeave ? 'text-amber-600 font-semibold' : 'text-slate-400'}">
+            ${subText}
+          </span>
+        </div>
+      `;
     }
 
     /**
      * ==========================================
-     * D. 學生按鈕點擊互動邏輯
+     * E. 點名互動、請假切換與競賽名次結算
      * ==========================================
      */
-    // 學生名字旁「假」小圈圈快速標記函式
-    function quickToggleLeave(seatNo) {
+    function handleStudentClick(seatNo) {
+      initAudio();
+      const student = currentStudents.find(s => s.seatNo === seatNo);
+      if (!student) return;
+
+      if (isLeaveMode) {
+        toggleQuickLeave(seatNo);
+        return;
+      }
+
+      if (student.status === '出席') {
+        student.status = '未到';
+        student.checkInTime = null;
+        playBeep('uncheck');
+      } else {
+        student.status = '出席';
+        student.checkInTime = formatCurrentTime();
+        playBeep('checkin');
+      }
+
+      renderSingleTeam(student.team);
+      updateTeamStatsAndRanks();
+    }
+
+    function toggleQuickLeave(seatNo) {
       initAudio();
       const student = currentStudents.find(s => s.seatNo === seatNo);
       if (!student) return;
@@ -1029,272 +1089,166 @@
       if (student.status === '請假') {
         student.status = '未到';
         student.checkInTime = null;
-        showToast(`${student.name} 取消請假，已恢復計入分母`, 'info');
+        playBeep('uncheck');
+        showToast(`已取消 ${student.name} 的請假標記`, 'info');
       } else {
         student.status = '請假';
         student.checkInTime = null;
         playBeep('leave');
-        showToast(`${student.name} 已標記為【請假】，自動扣除組別人數分母`, 'warning');
+        showToast(`已標記 ${student.name} 為請假（自動扣除分母）`, 'warning');
       }
 
-      // 重新計算進度與檢查完賽名次
-      renderTeamGrid(student.team);
-      checkTeamProgress(student.team);
+      renderSingleTeam(student.team);
+      updateTeamStatsAndRanks();
     }
 
-    function handleStudentBadgeClick(student) {
-      initAudio();
+    function updateTeamStatsAndRanks() {
+      ['BLUE', 'GREEN', 'PINK', 'YELLOW'].forEach(teamId => {
+        const members = currentStudents.filter(s => s.team === teamId);
+        const activeMembers = members.filter(s => s.status !== '請假');
+        const checkedCount = activeMembers.filter(s => s.status === '出席').length;
+        const totalRequired = activeMembers.length;
+        const pct = totalRequired > 0 ? Math.round((checkedCount / totalRequired) * 100) : 0;
 
-      if (isLeaveMode) {
-        // 請假模式下：切換「請假」與「未到」
-        if (student.status === '請假') {
-          student.status = '未到';
-          student.checkInTime = null;
-          showToast(`${student.name} 取消請假，已恢復計入分母`, 'info');
-        } else {
-          student.status = '請假';
-          student.checkInTime = null;
-          playBeep('leave');
-          showToast(`${student.name} 已標記為【請假】，自動扣除組別人數分母`, 'warning');
-        }
-      } else {
-        // 正常點名模式：切換「出席」與「未到」
-        if (student.status === '出席') {
-          student.status = '未到';
-          student.checkInTime = null;
-        } else {
-          student.status = '出席';
-          const now = new Date();
-          student.checkInTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-          playBeep('checkin');
-        }
-      }
+        document.getElementById(`stat-${teamId}`).innerText = `簽到：${checkedCount} / ${totalRequired} 人`;
+        document.getElementById(`percent-${teamId}`).innerText = `${pct}%`;
+        document.getElementById(`bar-${teamId}`).style.width = `${pct}%`;
 
-      // 重新計算進度與檢查完賽名次
-      renderTeamGrid(student.team);
-      checkTeamProgress(student.team);
-    }
+        // 完賽判定
+        const isCompleted = totalRequired > 0 && checkedCount === totalRequired;
+        const alreadyInQueue = teamFinishQueue.includes(teamId);
 
-    /**
-     * ==========================================
-     * E. 競賽完賽檢驗與名次判定核心邏輯
-     * ==========================================
-     */
-    function checkAllTeamsProgress() {
-      ['BLUE', 'GREEN', 'PINK', 'YELLOW'].forEach(t => checkTeamProgress(t));
-    }
-
-    function checkTeamProgress(teamId) {
-      const students = currentStudents.filter(s => s.team === teamId);
-      const totalStudents = students.length;
-      const leaveCount = students.filter(s => s.status === '請假').length;
-      const presentCount = students.filter(s => s.status === '出席').length;
-      
-      // 有效分母（扣除請假學生）
-      const effectiveTotal = Math.max(0, totalStudents - leaveCount);
-      const percent = effectiveTotal > 0 ? Math.round((presentCount / effectiveTotal) * 100) : 0;
-
-      // 更新進度條 UI
-      const statEl = document.getElementById(`stat-${teamId}`);
-      const percentEl = document.getElementById(`percent-${teamId}`);
-      const barEl = document.getElementById(`bar-${teamId}`);
-      if (statEl) statEl.innerText = `簽到：${presentCount} / ${effectiveTotal} 人 ${leaveCount > 0 ? `(${leaveCount}人請假)` : ''}`;
-      if (percentEl) percentEl.innerText = `${percent}%`;
-      if (barEl) barEl.style.width = `${Math.min(100, percent)}%`;
-
-      const card = document.getElementById(`card-${teamId}`);
-      const rankBadge = document.getElementById(`badge-rank-${teamId}`);
-      const timeSpan = document.getElementById(`time-${teamId}`);
-
-      // 判定是否全員到齊 (100%)
-      if (effectiveTotal > 0 && presentCount >= effectiveTotal) {
-        if (!teamFinishQueue.includes(teamId)) {
-          // 新完賽隊伍進入隊列
+        if (isCompleted && !alreadyInQueue) {
           teamFinishQueue.push(teamId);
-          const now = new Date();
-          const timeString = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-          teamFinishTimestamps[teamId] = timeString;
-
+          teamFinishTimestamps[teamId] = formatCurrentTime();
           const rank = teamFinishQueue.length;
-          handleTeamFinished(teamId, rank, timeString);
-        }
-      } else {
-        // 若學生被取消點名，且該隊伍原本已判定完賽，則自隊列中移除重排
-        if (teamFinishQueue.includes(teamId)) {
-          teamFinishQueue = teamFinishQueue.filter(t => t !== teamId);
-          teamFinishTimestamps[teamId] = null;
-          if (card) card.classList.remove('winner-glow', 'border-amber-400');
-          if (rankBadge) {
-            rankBadge.className = 'hidden';
-            rankBadge.innerText = '';
+          playBeep('finish');
+          if (rank === 1 && window.confetti) {
+            confetti({ particleCount: 90, spread: 70, origin: { y: 0.6 } });
           }
-          if (timeSpan) timeSpan.innerText = '';
-          recalculateRanks();
+          showToast(`🎉 ${TEAMS[teamId].name} 全員到齊！獲得第 ${rank} 名！`, 'success');
+        } else if (!isCompleted && alreadyInQueue) {
+          teamFinishQueue = teamFinishQueue.filter(id => id !== teamId);
+          teamFinishTimestamps[teamId] = null;
         }
-      }
+      });
+
+      // 更新四組卡片名次徽章與高光特效
+      ['BLUE', 'GREEN', 'PINK', 'YELLOW'].forEach(teamId => {
+        const rankIdx = teamFinishQueue.indexOf(teamId);
+        const badgeEl = document.getElementById(`badge-rank-${teamId}`);
+        const timeEl = document.getElementById(`time-${teamId}`);
+        const cardEl = document.getElementById(`card-${teamId}`);
+
+        if (rankIdx > -1) {
+          const rank = rankIdx + 1;
+          const info = RANK_POINTS[rank];
+          badgeEl.innerText = `${info.medal} ${info.name} (+${info.pts}分)`;
+          badgeEl.classList.remove('hidden');
+          timeEl.innerText = teamFinishTimestamps[teamId] || '';
+          if (rank === 1) {
+            cardEl.classList.add('winner-glow');
+          } else {
+            cardEl.classList.remove('winner-glow');
+          }
+        } else {
+          badgeEl.classList.add('hidden');
+          timeEl.innerText = '';
+          cardEl.classList.remove('winner-glow');
+        }
+      });
 
       updateRankTicker();
     }
 
-    // 隊伍剛完賽時的慶祝與特效
-    function handleTeamFinished(teamId, rank, timeString) {
-      const rankData = RANK_POINTS[rank] || { name: `第 ${rank} 名`, medal: '🏅', pts: 0, bg: 'bg-slate-200', border: 'border-slate-400', text: 'text-slate-800' };
-      const teamMeta = TEAMS[teamId];
-      const card = document.getElementById(`card-${teamId}`);
-      const rankBadge = document.getElementById(`badge-rank-${teamId}`);
-      const timeSpan = document.getElementById(`time-${teamId}`);
-
-      if (rankBadge) {
-        rankBadge.className = `px-3 py-0.5 rounded-full text-xs sm:text-sm font-black border ${rankData.bg} ${rankData.border} ${rankData.text} shadow-sm`;
-        rankBadge.innerText = `${rankData.medal} ${rankData.name} (+${rankData.pts}分)`;
-      }
-
-      if (timeSpan) timeSpan.innerText = `⏱ ${timeString}`;
-
-      if (rank === 1) {
-        // 第一名！觸發高光呼吸光暈、噴灑全螢幕彩色紙屑、獲勝音效
-        if (card) card.classList.add('winner-glow', 'border-amber-400');
-        fireConfettiCelebration();
-        playBeep('fanfare');
-        showToast(`🎉 恭喜【${teamMeta.name}】榮獲第 1 名！率先到齊獲得 +5 分！`, 'success');
-      } else {
-        playBeep('finish');
-        showToast(`👏【${teamMeta.name}】全員到齊！榮獲 ${rankData.name} (+${rankData.pts}分)`, 'info');
-      }
-    }
-
-    // 重新排序並刷新剩餘名次標籤
-    function recalculateRanks() {
-      teamFinishQueue.forEach((teamId, index) => {
-        const rank = index + 1;
-        const rankData = RANK_POINTS[rank];
-        const rankBadge = document.getElementById(`badge-rank-${teamId}`);
-        const card = document.getElementById(`card-${teamId}`);
-        
-        if (rankBadge) {
-          rankBadge.className = `px-3 py-0.5 rounded-full text-xs sm:text-sm font-black border ${rankData.bg} ${rankData.border} ${rankData.text} shadow-sm`;
-          rankBadge.innerText = `${rankData.medal} ${rankData.name} (+${rankData.pts}分)`;
-        }
-
-        if (card) {
-          if (rank === 1) {
-            card.classList.add('winner-glow', 'border-amber-400');
-          } else {
-            card.classList.remove('winner-glow', 'border-amber-400');
-          }
-        }
-      });
-    }
-
-    // 更新頂部跑馬燈
     function updateRankTicker() {
-      const container = document.getElementById('tickerContent');
-      if (!container) return;
+      const ticker = document.getElementById('tickerContent');
       if (teamFinishQueue.length === 0) {
-        container.innerHTML = `<span class="text-slate-400">尚無隊伍全員到齊</span>`;
+        ticker.innerHTML = `<span class="text-slate-400">尚無隊伍完賽</span>`;
         return;
       }
-
-      container.innerHTML = teamFinishQueue.map((teamId, idx) => {
+      ticker.innerHTML = teamFinishQueue.map((teamId, idx) => {
         const rank = idx + 1;
-        const rData = RANK_POINTS[rank];
-        const tMeta = TEAMS[teamId];
-        return `<span class="flex items-center gap-1 ${tMeta.textColor} font-bold">${rData.medal} ${tMeta.name} (+${rData.pts}分)</span>`;
-      }).join('<span class="text-slate-300">➔</span>');
+        const info = RANK_POINTS[rank];
+        return `<span class="font-bold text-slate-700">${info.medal} ${TEAMS[teamId].name} <span class="text-amber-600">(+${info.pts}分)</span></span>`;
+      }).join('<span class="text-slate-300">|</span>');
+    }
+
+    function formatCurrentTime() {
+      const now = new Date();
+      return now.toTimeString().split(' ')[0];
     }
 
     /**
      * ==========================================
-     * F. 慶祝動畫與合成音效
+     * F. 學生詳細狀態彈窗 & 次工具列操作
      * ==========================================
      */
-    function fireConfettiCelebration() {
-      if (typeof confetti === 'function') {
-        confetti({
-          particleCount: 120,
-          spread: 80,
-          origin: { y: 0.6 }
-        });
-        setTimeout(() => {
-          confetti({
-            particleCount: 80,
-            angle: 60,
-            spread: 55,
-            origin: { x: 0 }
-          });
-          confetti({
-            particleCount: 80,
-            angle: 120,
-            spread: 55,
-            origin: { x: 1 }
-          });
-        }, 250);
-      }
+    let selectedModalSeatNo = null;
+
+    function openStudentActionModal(seatNo) {
+      const st = currentStudents.find(s => s.seatNo === seatNo);
+      if (!st) return;
+      selectedModalSeatNo = seatNo;
+
+      const teamCfg = TEAMS[st.team];
+      const badge = document.getElementById('modalStudentBadge');
+      badge.innerText = String(st.seatNo).padStart(2, '0');
+      badge.className = `w-16 h-16 rounded-full mx-auto flex items-center justify-center text-2xl font-black mb-3 shadow text-white ${teamCfg.badgeBg}`;
+
+      document.getElementById('modalStudentName').innerText = st.name;
+      document.getElementById('modalStudentTeam').innerText = `${teamCfg.name} ・ 目前狀態：${st.status}`;
+      document.getElementById('studentActionModal').classList.remove('hidden');
     }
 
-    function playBeep(type) {
-      if (!isSoundEnabled) return;
-      initAudio();
-      if (!synth) return;
+    function closeStudentActionModal() {
+      document.getElementById('studentActionModal').classList.add('hidden');
+      selectedModalSeatNo = null;
+    }
 
-      const now = Tone.now();
-      try {
-        if (type === 'checkin') {
-          synth.triggerAttackRelease('C5', '16n', now);
-        } else if (type === 'leave') {
-          synth.triggerAttackRelease('A3', '8n', now);
-        } else if (type === 'finish') {
-          synth.triggerAttackRelease(['E4', 'G4', 'C5'], '8n', now);
-        } else if (type === 'fanfare') {
-          synth.triggerAttackRelease('C4', '16n', now);
-          synth.triggerAttackRelease('G4', '16n', now + 0.1);
-          synth.triggerAttackRelease('C5', '16n', now + 0.2);
-          synth.triggerAttackRelease(['E5', 'G5', 'C6'], '4n', now + 0.35);
-        }
-      } catch (err) {
-        console.warn('音訊播放暫未就緒', err);
+    function applyStudentStatus(newStatus) {
+      if (selectedModalSeatNo === null) return;
+      const st = currentStudents.find(s => s.seatNo === selectedModalSeatNo);
+      if (st) {
+        st.status = newStatus;
+        st.checkInTime = newStatus === '出席' ? formatCurrentTime() : null;
+        renderSingleTeam(st.team);
+        updateTeamStatsAndRanks();
+      }
+      closeStudentActionModal();
+    }
+
+    function toggleLeaveMode() {
+      isLeaveMode = !isLeaveMode;
+      const btn = document.getElementById('leaveModeBtn');
+      const statusText = document.getElementById('leaveModeStatus');
+      if (isLeaveMode) {
+        btn.className = 'px-3 py-1 rounded-md font-semibold flex items-center gap-1.5 transition bg-amber-100 text-amber-800 border border-amber-400';
+        statusText.innerText = '開啟中';
+        statusText.className = 'text-amber-700 font-black';
+        showToast('已開啟請假標記模式：點擊學生圓圈即可切換請假', 'warning');
+      } else {
+        btn.className = 'px-3 py-1 rounded-md font-semibold flex items-center gap-1.5 transition bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300';
+        statusText.innerText = '關閉';
+        statusText.className = 'text-slate-500';
       }
     }
 
     function toggleSound() {
       isSoundEnabled = !isSoundEnabled;
-      const icon = document.getElementById('soundIcon');
-      const text = document.getElementById('soundText');
-
-      if (isSoundEnabled) {
-        icon.className = 'fa-solid fa-volume-high text-emerald-600';
-        text.innerText = '音效開啟';
-        initAudio();
-        showToast('音效已開啟', 'info');
-      } else {
-        icon.className = 'fa-solid fa-volume-xmark text-slate-400';
-        text.innerText = '音效靜音';
-        showToast('音效已靜音', 'info');
-      }
+      document.getElementById('soundIcon').className = isSoundEnabled
+        ? 'fa-solid fa-volume-high text-emerald-600'
+        : 'fa-solid fa-volume-xmark text-slate-400';
+      document.getElementById('soundText').innerText = isSoundEnabled ? '音效開啟' : '靜音模式';
     }
 
-    /**
-     * ==========================================
-     * G. 請假模式、重設本班與全螢幕操作
-     * ==========================================
-     */
-    function toggleLeaveMode() {
-      isLeaveMode = !isLeaveMode;
-      const btn = document.getElementById('leaveModeBtn');
-      const statusText = document.getElementById('leaveModeStatus');
-
-      if (isLeaveMode) {
-        btn.classList.remove('bg-slate-100', 'text-slate-700', 'border-slate-300');
-        btn.classList.add('bg-amber-500', 'text-white', 'border-amber-600', 'shadow-sm');
-        statusText.innerText = '開啟中 (點擊座號設為請假)';
-        statusText.className = 'text-white font-black underline';
-        showToast('⚠️ 已啟用「請假標記模式」，點擊學生圓圈可標記請假', 'warning');
+    function toggleFullScreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+        document.getElementById('fullScreenIcon').className = 'fa-solid fa-compress text-sm';
       } else {
-        btn.classList.add('bg-slate-100', 'text-slate-700', 'border-slate-300');
-        btn.classList.remove('bg-amber-500', 'text-white', 'border-amber-600', 'shadow-sm');
-        statusText.innerText = '關閉';
-        statusText.className = 'text-slate-500';
-        showToast('已恢復正常點名模式', 'info');
+        document.exitFullscreen().catch(() => {});
+        document.getElementById('fullScreenIcon').className = 'fa-solid fa-expand text-sm';
       }
     }
 
@@ -1311,93 +1265,31 @@
         s.status = '未到';
         s.checkInTime = null;
       });
-      resetRaceState();
-      renderAllTeamGrids();
+      teamFinishQueue = [];
+      teamFinishTimestamps = { BLUE: null, GREEN: null, PINK: null, YELLOW: null };
+      renderAllTeams();
       closeResetModal();
-      showToast(`已清除 ${currentClass} 班的所有點名紀錄`, 'info');
-    }
-
-    function toggleFullScreen() {
-      const icon = document.getElementById('fullScreenIcon');
-      if (!document.fullscreenElement) {
-        document.documentElement.requestFullscreen().then(() => {
-          icon.className = 'fa-solid fa-compress text-sm';
-        }).catch(err => {
-          showToast('無法進入全螢幕模式', 'warning');
-        });
-      } else {
-        if (document.exitFullscreen) {
-          document.exitFullscreen().then(() => {
-            icon.className = 'fa-solid fa-expand text-sm';
-          });
-        }
-      }
+      showToast(`已重設 ${currentClass} 班點名狀態`, 'info');
     }
 
     /**
      * ==========================================
-     * H. 學生微調選單彈窗 (長按/右鍵呼叫)
-     * ==========================================
-     */
-    let editingStudent = null;
-
-    function openStudentActionModal(student) {
-      editingStudent = student;
-      const teamMeta = TEAMS[student.team];
-      
-      const badge = document.getElementById('modalStudentBadge');
-      badge.innerText = String(student.seatNo).padStart(2, '0');
-      badge.style.backgroundColor = teamMeta.color;
-      badge.style.color = '#FFFFFF';
-
-      document.getElementById('modalStudentName').innerText = student.name;
-      document.getElementById('modalStudentTeam').innerText = `${teamMeta.name} (${student.team}) - 目前狀態：${student.status}`;
-
-      document.getElementById('studentActionModal').classList.remove('hidden');
-    }
-
-    function closeStudentActionModal() {
-      editingStudent = null;
-      document.getElementById('studentActionModal').classList.add('hidden');
-    }
-
-    function applyStudentStatus(status) {
-      if (!editingStudent) return;
-      
-      editingStudent.status = status;
-      if (status === '出席') {
-        const now = new Date();
-        editingStudent.checkInTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-      } else {
-        editingStudent.checkInTime = null;
-      }
-
-      renderTeamGrid(editingStudent.team);
-      checkTeamProgress(editingStudent.team);
-      closeStudentActionModal();
-      showToast(`已將 ${editingStudent.name} 狀態更新為【${status}】`, 'info');
-    }
-
-    /**
-     * ==========================================
-     * I. 送出至 Google Sheets 試算表
+     * G. 送出點名與加分紀錄至 Google 試算表
      * ==========================================
      */
     function openSubmitConfirmModal() {
       document.getElementById('submitClassTitle').innerText = `${currentClass} 班`;
-      const container = document.getElementById('submitSummaryPoints');
+      const summaryEl = document.getElementById('submitSummaryPoints');
 
-      // 產生各組加分摘要
-      const teamPoints = calculateTeamPoints();
-      container.innerHTML = ['BLUE', 'GREEN', 'PINK', 'YELLOW'].map(t => {
-        const meta = TEAMS[t];
-        const rankIdx = teamFinishQueue.indexOf(t);
-        const rankStr = rankIdx > -1 ? `第 ${rankIdx + 1} 名` : '未完賽';
-        const pts = teamPoints[t] || 0;
+      summaryEl.innerHTML = ['BLUE', 'GREEN', 'PINK', 'YELLOW'].map(teamId => {
+        const rankIdx = teamFinishQueue.indexOf(teamId);
+        const rank = rankIdx > -1 ? rankIdx + 1 : null;
+        const pts = rank ? RANK_POINTS[rank].pts : 0;
+        const rankLabel = rank ? `${RANK_POINTS[rank].medal} ${RANK_POINTS[rank].name}` : '未完賽';
         return `
-          <div class="flex justify-between items-center py-1 border-b border-slate-200">
-            <span class="${meta.textColor} font-bold">${meta.name} (${rankStr})</span>
-            <span class="font-mono text-emerald-600 font-bold">+${pts} 分</span>
+          <div class="flex justify-between items-center py-1 border-b border-slate-200 last:border-0">
+            <span class="font-bold text-slate-700">${TEAMS[teamId].name}</span>
+            <span class="font-mono font-bold ${rank ? 'text-emerald-600' : 'text-slate-400'}">${rankLabel} (+${pts} 分)</span>
           </div>
         `;
       }).join('');
@@ -1409,254 +1301,329 @@
       document.getElementById('submitConfirmModal').classList.add('hidden');
     }
 
-    function calculateTeamPoints() {
-      const points = { BLUE: 0, GREEN: 0, PINK: 0, YELLOW: 0 };
-      teamFinishQueue.forEach((teamId, idx) => {
-        const rank = idx + 1;
-        if (RANK_POINTS[rank]) {
-          points[teamId] = RANK_POINTS[rank].pts;
-        }
-      });
-      return points;
-    }
-
     async function sendAttendanceToGoogleSheets() {
       const btn = document.getElementById('executeUploadBtn');
       btn.disabled = true;
-      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 上傳同步中...`;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 上傳中...`;
 
-      const teamPoints = calculateTeamPoints();
+      const teamPoints = {};
+      ['BLUE', 'GREEN', 'PINK', 'YELLOW'].forEach(t => {
+        const idx = teamFinishQueue.indexOf(t);
+        teamPoints[t] = idx > -1 ? RANK_POINTS[idx + 1].pts : 0;
+      });
+
+      const now = new Date();
+      const timestamp = now.toLocaleString('zh-TW', { hour12: false });
+      const dateStr = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')}`;
+
       const records = currentStudents.map(s => {
-        const teamRankIndex = teamFinishQueue.indexOf(s.team);
-        const teamRank = teamRankIndex > -1 ? teamRankIndex + 1 : null;
-        const earnedPoints = teamPoints[s.team] || 0;
-
+        const idx = teamFinishQueue.indexOf(s.team);
+        const rank = idx > -1 ? idx + 1 : null;
+        const earned = (s.status === '出席' && rank) ? RANK_POINTS[rank].pts : 0;
         return {
           seatNo: s.seatNo,
           name: s.name,
           team: s.team,
           status: s.status,
           checkInTime: s.checkInTime || '-',
-          teamRank: teamRank,
-          earnedPoints: earnedPoints
+          teamRank: rank,
+          earnedPoints: earned
         };
       });
 
       const payload = {
         className: currentClass,
-        timestamp: new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' }),
-        date: new Date().toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' }),
+        timestamp: timestamp,
+        date: dateStr,
         teamPoints: teamPoints,
         records: records
       };
 
-      // 原生 GAS 環境呼叫
       if (isGasNative) {
         google.script.run
-          .withSuccessHandler(function (result) {
+          .withSuccessHandler(res => {
             btn.disabled = false;
-            btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> 確認上傳`;
+            btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> <span>確認上傳</span>`;
             closeSubmitConfirmModal();
-            if (result && result.status === 'success') {
-              showToast(`✅ ${result.message}`, 'success');
+            if (res && res.status === 'success') {
+              playBeep('finish');
+              showToast(`✅ ${res.message}`, 'success');
             } else {
-              showToast(`❌ 寫入失敗: ${result ? result.message : '未知錯誤'}`, 'warning');
+              showToast(`❌ 上傳失敗：${res ? res.message : '未知錯誤'}`, 'warning');
             }
           })
-          .withFailureHandler(function (err) {
+          .withFailureHandler(() => {
             btn.disabled = false;
-            btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> 確認上傳`;
-            closeSubmitConfirmModal();
-            showToast('試算表寫入失敗，請確認存取權限！', 'warning');
+            btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> <span>確認上傳</span>`;
+            showToast('試算表寫入失敗，請確認權限！', 'warning');
           })
           .apiSaveAttendance(payload);
         return;
       }
 
       if (!gasWebAppUrl) {
-        // 未設定 GAS 網址：以本地模擬儲存
         setTimeout(() => {
           btn.disabled = false;
-          btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> 確認上傳`;
+          btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> <span>確認上傳</span>`;
           closeSubmitConfirmModal();
-          showToast(`[本機模擬] ${currentClass} 班點名紀錄與加分已確認保存！`, 'success');
-        }, 700);
+          showToast('[示範模式] 點名資料已完成模擬封存！', 'success');
+        }, 500);
         return;
       }
 
-      // 發送 POST 至 Google Apps Script Web App
       try {
-        const response = await fetch(gasWebAppUrl, {
+        const res = await fetch(gasWebAppUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify(payload)
         });
-        const result = await response.json();
-
+        const result = await res.json();
+        closeSubmitConfirmModal();
         if (result.status === 'success') {
-          showToast(`✅ ${result.message || '資料已成功儲存至 Google 試算表！'}`, 'success');
+          playBeep('finish');
+          showToast(`✅ ${result.message}`, 'success');
         } else {
-          showToast(`❌ 試算表回傳錯誤: ${result.message}`, 'warning');
+          showToast(`❌ 錯誤: ${result.message}`, 'warning');
         }
       } catch (err) {
-        console.error('上傳至 Google 試算表失敗', err);
-        showToast('連線失敗，請確認 Apps Script 部署設定與存取權限！', 'warning');
+        showToast('連線失敗，請檢查 Apps Script 部署狀態！', 'warning');
       } finally {
         btn.disabled = false;
-        btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> 確認上傳`;
-        closeSubmitConfirmModal();
+        btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> <span>確認上傳</span>`;
       }
     }
 
     /**
      * ==========================================
-     * K. Google Apps Script 資料拉取 (原生 GAS 與外部 Fetch)
+     * H. 三大分頁模式切換 & 懸浮置頂小組加分小工具
      * ==========================================
      */
-    // (1) 原生 GAS 呼叫 (完全免網址、無 CORS 限制)
-    function fetchClassesNative() {
-      google.script.run
-        .withSuccessHandler(function (result) {
-          if (result && result.status === 'success' && Array.isArray(result.classes) && result.classes.length > 0) {
-            activeClasses = result.classes;
-            if (!activeClasses.includes(currentClass)) {
-              currentClass = activeClasses[0];
-            }
-            renderClassTabs();
-            fetchRosterNative(currentClass);
-            updateSyncIndicator('ONLINE', '已同步 Google 試算表');
-          } else {
-            showToast('未讀取到班級分頁，請確認已執行 setupSpreadsheet', 'warning');
-            updateSyncIndicator('LOCAL', '請確認試算表分頁');
-            renderClassTabs();
-            loadClassData(currentClass);
-          }
-        })
-        .withFailureHandler(function (err) {
-          console.error(err);
-          updateSyncIndicator('OFFLINE', '連線異常 (示範模式)');
-          renderClassTabs();
-          loadClassData(currentClass);
-        })
-        .apiGetClasses();
-    }
+    function switchViewMode(mode) {
+      currentViewMode = mode;
+      const views = {
+        rollcall: document.getElementById('view-rollcall'),
+        bonus: document.getElementById('view-bonus'),
+        stats: document.getElementById('view-stats')
+      };
+      const tabs = {
+        rollcall: document.getElementById('navTab-rollcall'),
+        bonus: document.getElementById('navTab-bonus'),
+        stats: document.getElementById('navTab-stats')
+      };
 
-    function fetchRosterNative(className) {
-      updateSyncIndicator('SYNCING', `載入 ${className} 名冊中...`);
-      google.script.run
-        .withSuccessHandler(function (result) {
-          if (result && result.status === 'success' && Array.isArray(result.students)) {
-            currentStudents = result.students.map(s => ({
-              seatNo: s.seatNo,
-              name: s.name,
-              team: s.team || 'BLUE',
-              note: s.note || '',
-              status: '未到',
-              checkInTime: null
-            }));
-            resetRaceState();
-            renderAllTeamGrids();
-            updateSyncIndicator('ONLINE', '已同步 Google 試算表');
-            showToast(`已成功載入 ${className} 班名冊 (${currentStudents.length}人)`, 'success');
-          } else {
-            showToast(result ? result.message : '名冊讀取失敗', 'warning');
-          }
-        })
-        .withFailureHandler(function (err) {
-          console.error(err);
-          updateSyncIndicator('OFFLINE', '名冊讀取失敗');
-        })
-        .apiGetRoster(className);
-    }
-
-    // (2) 外部 URL Fetch 呼叫
-    async function fetchClassesFromGAS() {
-      if (!gasWebAppUrl) return;
-      updateSyncIndicator('SYNCING', '正在拉取班級清單...');
-      
-      try {
-        const res = await fetch(`${gasWebAppUrl}?action=getClasses`);
-        const json = await res.json();
-        
-        if (json.status === 'success' && Array.isArray(json.classes) && json.classes.length > 0) {
-          activeClasses = json.classes;
-          if (!activeClasses.includes(currentClass)) {
-            currentClass = activeClasses[0];
-          }
-          renderClassTabs();
-          fetchRosterFromGAS(currentClass);
-          updateSyncIndicator('ONLINE', '已同步 Google 試算表');
+      Object.keys(views).forEach(k => {
+        if (k === mode) {
+          views[k].classList.remove('hidden');
+          if (k !== 'rollcall') views[k].classList.add('flex');
+          tabs[k].className = 'px-2.5 sm:px-3 py-1 rounded-lg text-xs sm:text-sm font-bold bg-white text-blue-600 shadow-sm transition flex items-center gap-1.5';
         } else {
-          throw new Error('回傳無有效班級');
+          views[k].classList.add('hidden');
+          views[k].classList.remove('flex');
+          tabs[k].className = 'px-2.5 sm:px-3 py-1 rounded-lg text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5';
         }
-      } catch (e) {
-        console.warn('拉取 GAS 班級清單失敗，退回示範資料', e);
-        updateSyncIndicator('OFFLINE', '連線異常 (示範模式)');
-        renderClassTabs();
-        loadClassData(currentClass);
-      }
-    }
+      });
 
-    async function fetchRosterFromGAS(className) {
-      if (!gasWebAppUrl) {
-        loadClassData(className);
-        return;
-      }
+      // 只有點名模式顯示次工具列與送出點名鈕
+      document.getElementById('rollcallSubToolbar').classList.toggle('hidden', mode !== 'rollcall');
+      document.getElementById('headerUploadRollcallBtn').classList.toggle('hidden', mode !== 'rollcall');
 
-      updateSyncIndicator('SYNCING', `載入 ${className} 名冊中...`);
-      try {
-        const res = await fetch(`${gasWebAppUrl}?action=getRoster&class=${encodeURIComponent(className)}`);
-        const json = await res.json();
-
-        if (json.status === 'success' && Array.isArray(json.students)) {
-          currentStudents = json.students.map(s => ({
-            seatNo: s.seatNo,
-            name: s.name,
-            team: s.team || 'BLUE',
-            note: s.note || '',
-            status: '未到',
-            checkInTime: null
-          }));
-          resetRaceState();
-          renderAllTeamGrids();
-          updateSyncIndicator('ONLINE', '已同步 Google 試算表');
-          showToast(`已成功載入 ${className} 班名冊 (${currentStudents.length}人)`, 'success');
-        } else {
-          throw new Error(json.message || '無學生名冊');
-        }
-      } catch (err) {
-        console.warn('從試算表讀取名冊失敗，使用本機示範資料', err);
-        updateSyncIndicator('OFFLINE', '讀取失敗 (示範模式)');
-        loadClassData(className);
-      }
-    }
-
-    function refreshCurrentClassRoster() {
-      if (currentViewMode === 'stats') {
+      if (mode === 'bonus') {
+        document.getElementById('bonusClassTitle').innerText = `${currentClass} 班`;
+      } else if (mode === 'stats') {
         loadSemesterStats(currentClass);
-        return;
-      }
-      if (isGasNative) {
-        fetchRosterNative(currentClass);
-      } else if (gasWebAppUrl) {
-        fetchRosterFromGAS(currentClass);
-      } else {
-        loadClassData(currentClass);
-        showToast(`已重新載入 ${currentClass} 班示範名單`, 'info');
       }
     }
 
-    /**
-     * ==========================================
-     * K-1. 小組課堂加分與學期統計分頁邏輯
-     * ==========================================
-     */
+    let pipWindowRef = null;
+
+    function syncFloatingWidgetUI() {
+      if (!pipWindowRef || pipWindowRef.closed) return;
+      try {
+        const doc = pipWindowRef.document;
+        const clsEl = doc.getElementById('pipClassLabel');
+        if (clsEl) clsEl.innerText = `${currentClass} 班`;
+        ['BLUE', 'GREEN', 'PINK', 'YELLOW'].forEach(t => {
+          const el = doc.getElementById(`pipScore-${t}`);
+          const val = bonusDraftScores[t] || 0;
+          if (el) el.innerText = val > 0 ? `+${val}` : `${val}`;
+        });
+      } catch (e) {}
+    }
+
+    async function openFloatingBonusWidget() {
+      try {
+        if (pipWindowRef && !pipWindowRef.closed) {
+          pipWindowRef.focus();
+          return;
+        }
+
+        // 檢查是否處於最上層視窗 (iframe 預覽環境或 GAS 框架內不支援 Document PiP)
+        const isTopLevel = (window.self === window.top);
+
+        if (isTopLevel && 'documentPictureInPicture' in window) {
+          try {
+            pipWindowRef = await window.documentPictureInPicture.requestWindow({
+              width: 340,
+              height: 410
+            });
+          } catch (pipErr) {
+            console.warn('PiP 視窗開啟受限，自動切換為獨立精簡視窗:', pipErr);
+            pipWindowRef = window.open('', 'FloatingBonusWidget', 'width=350,height=430,top=80,left=80,resizable=yes,scrollbars=no');
+          }
+        } else {
+          // 處於預覽框或一般瀏覽器環境：直接開啟獨立精簡小視窗
+          pipWindowRef = window.open('', 'FloatingBonusWidget', 'width=350,height=430,top=80,left=80,resizable=yes,scrollbars=no');
+        }
+
+        if (!pipWindowRef) {
+          showToast('瀏覽器封鎖了彈出視窗，請允許彈出視窗權限後再試一次！', 'warning');
+          return;
+        }
+
+        const doc = pipWindowRef.document;
+        doc.open();
+        doc.write(`
+          <!DOCTYPE html>
+          <html lang="zh-TW">
+          <head>
+            <meta charset="UTF-8">
+            <title>置頂小組加分小工具</title>
+            <script src="https://cdn.tailwindcss.com"><\/script>
+            <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+            <style>
+              * { user-select: none; font-family: 'Inter', 'Noto Sans TC', sans-serif; }
+              body { margin: 0; background: #F8FAFC; }
+            </style>
+          </head>
+          <body class="p-2.5 flex flex-col h-screen justify-between text-slate-800">
+            <!-- 頂部標題列 -->
+            <div class="flex items-center justify-between bg-white px-3 py-2 rounded-xl border border-slate-200 shadow-sm shrink-0">
+              <div class="flex items-center gap-1.5 font-black text-sm text-slate-800">
+                <i class="fa-solid fa-thumbtack text-indigo-600"></i>
+                <span id="pipClassLabel" class="text-blue-600">${currentClass} 班</span>
+                <span>小組加分</span>
+              </div>
+              <button onclick="window.opener ? window.opener.resetBonusDraft() : window.parentReset()" class="text-xs px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold transition">
+                歸零
+              </button>
+            </div>
+
+            <!-- 2x2 四組精簡計分格 -->
+            <div class="grid grid-cols-2 gap-2 my-2 flex-1">
+              <!-- 藍組 -->
+              <div class="bg-white border-2 border-blue-400 rounded-xl p-2 flex flex-col justify-between shadow-sm">
+                <div class="flex items-center justify-between shrink-0">
+                  <span class="text-xs font-black text-blue-700">🔵 藍組</span>
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-600">本次加分</span>
+                </div>
+                <div class="flex-1 flex items-center justify-center my-1">
+                  <span id="pipScore-BLUE" class="text-4xl sm:text-5xl font-black font-mono text-blue-600 leading-none">0</span>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5 shrink-0">
+                  <button onclick="adj('BLUE', -1)" class="py-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-700 hover:text-rose-700 font-black text-sm active:scale-95 transition">-1</button>
+                  <button onclick="adj('BLUE', 1)" class="py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-800 font-black text-sm active:scale-95 transition">+1</button>
+                  <button onclick="adj('BLUE', 2)" class="py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-black text-sm shadow-sm active:scale-95 transition">+2</button>
+                </div>
+              </div>
+
+              <!-- 綠組 -->
+              <div class="bg-white border-2 border-emerald-400 rounded-xl p-2 flex flex-col justify-between shadow-sm">
+                <div class="flex items-center justify-between shrink-0">
+                  <span class="text-xs font-black text-emerald-700">🟢 綠組</span>
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-600">本次加分</span>
+                </div>
+                <div class="flex-1 flex items-center justify-center my-1">
+                  <span id="pipScore-GREEN" class="text-4xl sm:text-5xl font-black font-mono text-emerald-600 leading-none">0</span>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5 shrink-0">
+                  <button onclick="adj('GREEN', -1)" class="py-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-700 hover:text-rose-700 font-black text-sm active:scale-95 transition">-1</button>
+                  <button onclick="adj('GREEN', 1)" class="py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 font-black text-sm active:scale-95 transition">+1</button>
+                  <button onclick="adj('GREEN', 2)" class="py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm shadow-sm active:scale-95 transition">+2</button>
+                </div>
+              </div>
+
+              <!-- 粉組 -->
+              <div class="bg-white border-2 border-pink-400 rounded-xl p-2 flex flex-col justify-between shadow-sm">
+                <div class="flex items-center justify-between shrink-0">
+                  <span class="text-xs font-black text-pink-700">🌸 粉組</span>
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-pink-50 text-pink-600">本次加分</span>
+                </div>
+                <div class="flex-1 flex items-center justify-center my-1">
+                  <span id="pipScore-PINK" class="text-4xl sm:text-5xl font-black font-mono text-pink-600 leading-none">0</span>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5 shrink-0">
+                  <button onclick="adj('PINK', -1)" class="py-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-700 hover:text-rose-700 font-black text-sm active:scale-95 transition">-1</button>
+                  <button onclick="adj('PINK', 1)" class="py-1.5 rounded-lg bg-pink-100 hover:bg-pink-200 text-pink-800 font-black text-sm active:scale-95 transition">+1</button>
+                  <button onclick="adj('PINK', 2)" class="py-1.5 rounded-lg bg-pink-600 hover:bg-pink-500 text-white font-black text-sm shadow-sm active:scale-95 transition">+2</button>
+                </div>
+              </div>
+
+              <!-- 黃組 -->
+              <div class="bg-white border-2 border-amber-400 rounded-xl p-2 flex flex-col justify-between shadow-sm">
+                <div class="flex items-center justify-between shrink-0">
+                  <span class="text-xs font-black text-amber-700">🟡 黃組</span>
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-600">本次加分</span>
+                </div>
+                <div class="flex-1 flex items-center justify-center my-1">
+                  <span id="pipScore-YELLOW" class="text-4xl sm:text-5xl font-black font-mono text-amber-600 leading-none">0</span>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5 shrink-0">
+                  <button onclick="adj('YELLOW', -1)" class="py-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-700 hover:text-rose-700 font-black text-sm active:scale-95 transition">-1</button>
+                  <button onclick="adj('YELLOW', 1)" class="py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 font-black text-sm active:scale-95 transition">+1</button>
+                  <button onclick="adj('YELLOW', 2)" class="py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-white font-black text-sm shadow-sm active:scale-95 transition">+2</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 底部快速同步區 -->
+            <div class="bg-white p-2 rounded-xl border border-slate-200 shadow-sm flex items-center gap-1.5 shrink-0">
+              <input id="pipReasonInput" type="text" value="${document.getElementById('bonusReasonInput').value.replace(/"/g, '&quot;')}" placeholder="加分事由"
+                     oninput="syncReason(this.value)"
+                     class="flex-1 min-w-0 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-blue-500">
+              <button id="pipSaveBtn" onclick="saveFromPip()" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 active:scale-95 text-white font-black text-xs shrink-0 shadow-sm flex items-center gap-1">
+                <i class="fa-solid fa-cloud-arrow-up"></i>
+                <span>儲存</span>
+              </button>
+            </div>
+          </body>
+          </html>
+        `);
+        doc.close();
+
+        // 綁定小視窗內部橋接函式與主視窗狀態雙向同步
+        pipWindowRef.adj = (team, delta) => adjustBonusScore(team, delta);
+        pipWindowRef.parentReset = () => resetBonusDraft();
+        pipWindowRef.syncReason = (val) => {
+          document.getElementById('bonusReasonInput').value = val;
+        };
+        pipWindowRef.saveFromPip = async () => {
+          const pipBtn = pipWindowRef.document.getElementById('pipSaveBtn');
+          if (pipBtn) {
+            pipBtn.disabled = true;
+            pipBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i>`;
+          }
+          await saveBonusPointsToSheets();
+          if (pipWindowRef && !pipWindowRef.closed && pipBtn) {
+            pipBtn.disabled = false;
+            pipBtn.innerHTML = `<i class="fa-solid fa-cloud-arrow-up"></i><span>儲存</span>`;
+          }
+        };
+
+        syncFloatingWidgetUI();
+        showToast('📌 已開啟置頂懸浮小工具！播放全螢幕簡報時也會保持在最上層', 'success');
+      } catch (err) {
+        console.error('開啟置頂小工具失敗:', err);
+        showToast('無法開啟懸浮視窗，請確認瀏覽器支援或允許彈窗', 'warning');
+      }
+    }
+
     function adjustBonusScore(teamId, delta) {
       initAudio();
       bonusDraftScores[teamId] = (bonusDraftScores[teamId] || 0) + delta;
       const el = document.getElementById(`bonusScore-${teamId}`);
       const val = bonusDraftScores[teamId];
       el.innerText = val > 0 ? `+${val}` : `${val}`;
+      syncFloatingWidgetUI();
       if (delta > 0) playBeep('checkin');
     }
 
@@ -1666,6 +1633,7 @@
         const el = document.getElementById(`bonusScore-${t}`);
         if (el) el.innerText = '0';
       });
+      syncFloatingWidgetUI();
       if (!silent) showToast('已將本次小組異動分數歸零', 'info');
     }
 
