@@ -1,0 +1,1959 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>班級分組互動點名與競賽加分系統</title>
+  
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- FontAwesome 圖示 -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  
+  <!-- Google 字體 Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+  
+  <!-- 音效與彩帶庫 (Tone.js & canvas-confetti) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans TC', 'sans-serif'],
+          },
+          colors: {
+            teamBlue: {
+              light: '#EFF6FF',
+              border: '#93C5FD',
+              main: '#2563EB',
+              dark: '#1D4ED8',
+              glow: 'rgba(37, 99, 235, 0.4)'
+            },
+            teamGreen: {
+              light: '#ECFDF5',
+              border: '#6EE7B7',
+              main: '#059669',
+              dark: '#047857',
+              glow: 'rgba(5, 150, 105, 0.4)'
+            },
+            teamPink: {
+              light: '#FDF2F8',
+              border: '#F472B6',
+              main: '#DB2777',
+              dark: '#BE185D',
+              glow: 'rgba(219, 39, 119, 0.4)'
+            },
+            teamYellow: {
+              light: '#FFFBEB',
+              border: '#FCD34D',
+              main: '#D97706',
+              dark: '#B45309',
+              glow: 'rgba(217, 119, 6, 0.4)'
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    /* 觸控螢幕優化：防止雙擊放大與文字反白 */
+    * {
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    
+    /* 自訂平滑捲動條 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #CBD5E1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94A3B8;
+    }
+
+    /* 完賽高光呼吸特效 */
+    @keyframes winnerPulse {
+      0%, 100% { box-shadow: 0 0 20px rgba(234, 179, 8, 0.5), inset 0 0 15px rgba(234, 179, 8, 0.2); }
+      50% { box-shadow: 0 0 35px rgba(234, 179, 8, 0.8), inset 0 0 25px rgba(234, 179, 8, 0.35); }
+    }
+    .winner-glow {
+      animation: winnerPulse 2s infinite ease-in-out;
+    }
+
+    /* 圓圈按鈕彈跳特效 */
+    .badge-pop {
+      animation: popIn 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    }
+    @keyframes popIn {
+      0% { transform: scale(0.85); }
+      50% { transform: scale(1.12); }
+      100% { transform: scale(1); }
+    }
+  </style>
+</head>
+
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col font-sans overflow-hidden">
+
+  <!-- ====================================================
+       1. 頂部多班級導覽列 & 系統狀態列 (Top Navigation Bar)
+       ==================================================== -->
+  <header class="bg-white/95 backdrop-blur border-b border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-sm z-30">
+    
+    <!-- 左側：標題與班級切換標籤 (Tabs) -->
+    <div class="flex items-center gap-3">
+      <div class="flex items-center gap-2 text-amber-500 font-black tracking-wide text-lg sm:text-xl pr-2 border-r border-slate-200">
+        <i class="fa-solid fa-trophy text-amber-500 text-xl"></i>
+        <span class="hidden sm:inline text-slate-800">課堂點名競賽</span>
+      </div>
+
+      <!-- 班級按鈕容器 -->
+      <nav id="classTabsContainer" class="flex items-center gap-1.5 overflow-x-auto py-1">
+        <!-- 動態由 JS 渲染班級 Tab 按鈕 -->
+      </nav>
+
+      <!-- 模式分頁切換 (點名看板 / 小組加分 / 學期統計) -->
+      <div class="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 ml-1 shrink-0">
+        <button id="navTab-rollcall" onclick="switchViewMode('rollcall')" class="px-2.5 sm:px-3 py-1 rounded-lg text-xs sm:text-sm font-bold bg-white text-blue-600 shadow-sm transition flex items-center gap-1.5">
+          <i class="fa-solid fa-clipboard-user"></i>
+          <span>點名看板</span>
+        </button>
+        <button id="navTab-bonus" onclick="switchViewMode('bonus')" class="px-2.5 sm:px-3 py-1 rounded-lg text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5">
+          <i class="fa-solid fa-star text-amber-500"></i>
+          <span>小組加分</span>
+        </button>
+        <button id="navTab-stats" onclick="switchViewMode('stats')" class="px-2.5 sm:px-3 py-1 rounded-lg text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5">
+          <i class="fa-solid fa-table-list text-emerald-600"></i>
+          <span>學期加分統計</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 中間：即時四組完賽排行公告 (Live Rank Ticker) -->
+    <div id="rankTicker" class="hidden 2xl:flex items-center gap-3 px-3 py-1 bg-slate-50 rounded-full border border-slate-200 text-xs sm:text-sm">
+      <span class="text-slate-500 font-semibold flex items-center gap-1.5">
+        <i class="fa-solid fa-flag-checkered text-amber-500"></i> 即時競賽：
+      </span>
+      <div id="tickerContent" class="flex items-center gap-3 font-medium">
+        <span class="text-slate-400">尚無隊伍完賽</span>
+      </div>
+    </div>
+
+    <!-- 右側：功能按鈕組 -->
+    <div class="flex items-center gap-2">
+      <!-- 試算表連線狀態指示 -->
+      <div id="syncStatusBadge" onclick="openSettingsModal()" class="cursor-pointer px-2.5 py-1 rounded-full text-xs font-semibold flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 transition" title="點擊設定 Google 試算表網址">
+        <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse" id="statusDot"></span>
+        <span id="statusText">示範資料模式</span>
+      </div>
+
+      <!-- 重新整理名單 -->
+      <button onclick="refreshCurrentClassRoster()" class="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 border border-slate-200 transition" title="重新整理資料">
+        <i class="fa-solid fa-rotate text-sm"></i>
+      </button>
+
+      <!-- 儲存上傳點名紀錄 -->
+      <button id="headerUploadRollcallBtn" onclick="openSubmitConfirmModal()" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs sm:text-sm shadow-sm flex items-center gap-1.5 transition">
+        <i class="fa-solid fa-cloud-arrow-up"></i>
+        <span>送出紀錄</span>
+      </button>
+
+      <!-- 系統設定 (齒輪) -->
+      <button onclick="openSettingsModal()" class="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 border border-slate-200 transition" title="系統設定與 GAS 串接">
+        <i class="fa-solid fa-gear text-sm"></i>
+      </button>
+
+      <!-- 全螢幕切換 -->
+      <button onclick="toggleFullScreen()" class="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 border border-slate-200 transition" title="切換全螢幕 (F11)">
+        <i class="fa-solid fa-expand text-sm" id="fullScreenIcon"></i>
+      </button>
+    </div>
+  </header>
+
+  <!-- ====================================================
+       2. 次工具列：教師專用操作與請假模式切換 (僅點名模式顯示)
+       ==================================================== -->
+  <section id="rollcallSubToolbar" class="bg-white/70 border-b border-slate-200 px-4 py-1.5 flex flex-wrap items-center justify-between text-xs sm:text-sm shrink-0">
+    <div class="flex items-center gap-3">
+      <!-- 請假切換按鈕 -->
+      <button id="leaveModeBtn" onclick="toggleLeaveMode()" class="px-3 py-1 rounded-md font-semibold flex items-center gap-1.5 transition bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300">
+        <i class="fa-solid fa-user-clock text-amber-500"></i>
+        <span>請假標記模式：<b id="leaveModeStatus" class="text-slate-500">關閉</b></span>
+      </button>
+      <span class="text-slate-500 hidden md:inline text-xs">
+        💡 提示：開啟請假模式或點擊名字旁的「假」小圈圈，系統自動扣除分母不影響搶第一！
+      </span>
+    </div>
+
+    <div class="flex items-center gap-4">
+      <!-- 音效開關 -->
+      <button onclick="toggleSound()" class="flex items-center gap-1 text-slate-600 hover:text-slate-900 transition">
+        <i id="soundIcon" class="fa-solid fa-volume-high text-emerald-600"></i>
+        <span id="soundText" class="text-xs">音效開啟</span>
+      </button>
+
+      <!-- 今日重置按鈕 -->
+      <button onclick="openResetModal()" class="px-2.5 py-0.5 rounded text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 transition">
+        <i class="fa-solid fa-arrow-rotate-left mr-1"></i> 重設本班
+      </button>
+    </div>
+  </section>
+
+  <!-- ====================================================
+       3-A. 視圖一：2 x 2 四組大象限點名畫布
+       ==================================================== -->
+  <main id="view-rollcall" class="flex-1 p-3 sm:p-4 grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 overflow-hidden">
+
+    <!-- (1) 左上：藍組 (Blue Team) -->
+    <div id="card-BLUE" class="relative rounded-2xl bg-white border-2 border-blue-400 p-3 sm:p-4 flex flex-col shadow-sm transition-all duration-300">
+      <div class="flex items-center justify-between pb-2 border-b border-blue-100 shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="w-4 h-4 rounded-full bg-blue-600 inline-block shadow"></span>
+          <h2 class="text-lg sm:text-xl font-black text-blue-700 tracking-wider">藍組 (BLUE)</h2>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="badge-rank-BLUE" class="hidden px-2.5 py-0.5 rounded-full text-xs sm:text-sm font-bold bg-blue-100 text-blue-800 border border-blue-300"></span>
+          <span id="time-BLUE" class="text-xs font-mono text-slate-500 font-semibold"></span>
+        </div>
+      </div>
+      <!-- 進度條 -->
+      <div class="mt-2 shrink-0">
+        <div class="flex justify-between text-xs font-semibold text-slate-600 mb-1">
+          <span id="stat-BLUE">簽到：0 / 0 人</span>
+          <span id="percent-BLUE" class="text-blue-600 font-bold">0%</span>
+        </div>
+        <div class="w-full h-2.5 bg-slate-100 border border-slate-200 rounded-full overflow-hidden">
+          <div id="bar-BLUE" class="h-full bg-gradient-to-r from-blue-500 to-indigo-500 rounded-full transition-all duration-300" style="width: 0%"></div>
+        </div>
+      </div>
+      <!-- 學生座號圓圈網格 (強制兩排) -->
+      <div id="grid-BLUE" class="flex-1 mt-2.5 sm:mt-3 overflow-y-auto pr-1 flex flex-col gap-2 sm:gap-2.5 justify-start">
+        <!-- 動態渲染學生按鈕 -->
+      </div>
+    </div>
+
+    <!-- (2) 右上：綠組 (Green Team) -->
+    <div id="card-GREEN" class="relative rounded-2xl bg-white border-2 border-emerald-400 p-3 sm:p-4 flex flex-col shadow-sm transition-all duration-300">
+      <div class="flex items-center justify-between pb-2 border-b border-emerald-100 shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="w-4 h-4 rounded-full bg-emerald-600 inline-block shadow"></span>
+          <h2 class="text-lg sm:text-xl font-black text-emerald-700 tracking-wider">綠組 (GREEN)</h2>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="badge-rank-GREEN" class="hidden px-2.5 py-0.5 rounded-full text-xs sm:text-sm font-bold bg-emerald-100 text-emerald-800 border border-emerald-300"></span>
+          <span id="time-GREEN" class="text-xs font-mono text-slate-500 font-semibold"></span>
+        </div>
+      </div>
+      <!-- 進度條 -->
+      <div class="mt-2 shrink-0">
+        <div class="flex justify-between text-xs font-semibold text-slate-600 mb-1">
+          <span id="stat-GREEN">簽到：0 / 0 人</span>
+          <span id="percent-GREEN" class="text-emerald-600 font-bold">0%</span>
+        </div>
+        <div class="w-full h-2.5 bg-slate-100 border border-slate-200 rounded-full overflow-hidden">
+          <div id="bar-GREEN" class="h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full transition-all duration-300" style="width: 0%"></div>
+        </div>
+      </div>
+      <!-- 學生座號圓圈網格 (強制兩排) -->
+      <div id="grid-GREEN" class="flex-1 mt-2.5 sm:mt-3 overflow-y-auto pr-1 flex flex-col gap-2 sm:gap-2.5 justify-start">
+        <!-- 動態渲染學生按鈕 -->
+      </div>
+    </div>
+
+    <!-- (3) 左下：粉組 (Pink Team) -->
+    <div id="card-PINK" class="relative rounded-2xl bg-white border-2 border-pink-400 p-3 sm:p-4 flex flex-col shadow-sm transition-all duration-300">
+      <div class="flex items-center justify-between pb-2 border-b border-pink-100 shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="w-4 h-4 rounded-full bg-pink-600 inline-block shadow"></span>
+          <h2 class="text-lg sm:text-xl font-black text-pink-700 tracking-wider">粉組 (PINK)</h2>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="badge-rank-PINK" class="hidden px-2.5 py-0.5 rounded-full text-xs sm:text-sm font-bold bg-pink-100 text-pink-800 border border-pink-300"></span>
+          <span id="time-PINK" class="text-xs font-mono text-slate-500 font-semibold"></span>
+        </div>
+      </div>
+      <!-- 進度條 -->
+      <div class="mt-2 shrink-0">
+        <div class="flex justify-between text-xs font-semibold text-slate-600 mb-1">
+          <span id="stat-PINK">簽到：0 / 0 人</span>
+          <span id="percent-PINK" class="text-pink-600 font-bold">0%</span>
+        </div>
+        <div class="w-full h-2.5 bg-slate-100 border border-slate-200 rounded-full overflow-hidden">
+          <div id="bar-PINK" class="h-full bg-gradient-to-r from-pink-500 to-rose-500 rounded-full transition-all duration-300" style="width: 0%"></div>
+        </div>
+      </div>
+      <!-- 學生座號圓圈網格 (強制兩排) -->
+      <div id="grid-PINK" class="flex-1 mt-2.5 sm:mt-3 overflow-y-auto pr-1 flex flex-col gap-2 sm:gap-2.5 justify-start">
+        <!-- 動態渲染學生按鈕 -->
+      </div>
+    </div>
+
+    <!-- (4) 右下：黃組 (Yellow Team) -->
+    <div id="card-YELLOW" class="relative rounded-2xl bg-white border-2 border-amber-400 p-3 sm:p-4 flex flex-col shadow-sm transition-all duration-300">
+      <div class="flex items-center justify-between pb-2 border-b border-amber-100 shrink-0">
+        <div class="flex items-center gap-2">
+          <span class="w-4 h-4 rounded-full bg-amber-500 inline-block shadow"></span>
+          <h2 class="text-lg sm:text-xl font-black text-amber-700 tracking-wider">黃組 (YELLOW)</h2>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="badge-rank-YELLOW" class="hidden px-2.5 py-0.5 rounded-full text-xs sm:text-sm font-bold bg-amber-100 text-amber-800 border border-amber-300"></span>
+          <span id="time-YELLOW" class="text-xs font-mono text-slate-500 font-semibold"></span>
+        </div>
+      </div>
+      <!-- 進度條 -->
+      <div class="mt-2 shrink-0">
+        <div class="flex justify-between text-xs font-semibold text-slate-600 mb-1">
+          <span id="stat-YELLOW">簽到：0 / 0 人</span>
+          <span id="percent-YELLOW" class="text-amber-700 font-bold">0%</span>
+        </div>
+        <div class="w-full h-2.5 bg-slate-100 border border-slate-200 rounded-full overflow-hidden">
+          <div id="bar-YELLOW" class="h-full bg-gradient-to-r from-amber-500 to-yellow-500 rounded-full transition-all duration-300" style="width: 0%"></div>
+        </div>
+      </div>
+      <!-- 學生座號圓圈網格 (強制兩排) -->
+      <div id="grid-YELLOW" class="flex-1 mt-2.5 sm:mt-3 overflow-y-auto pr-1 flex flex-col gap-2 sm:gap-2.5 justify-start">
+        <!-- 動態渲染學生按鈕 -->
+      </div>
+    </div>
+
+  </main>
+
+  <!-- ====================================================
+       3-B. 視圖二：課堂小組即時加分互動面板
+       ==================================================== -->
+  <section id="view-bonus" class="hidden flex-1 p-3 sm:p-5 flex-col gap-4 overflow-y-auto">
+    <!-- 頂部控制與同步列 -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center text-xl">
+          <i class="fa-solid fa-star"></i>
+        </div>
+        <div>
+          <h2 class="text-lg sm:text-xl font-black text-slate-800">
+            <span id="bonusClassTitle" class="text-blue-600">701 班</span> 課堂小組即時加分
+          </h2>
+          <p class="text-xs text-slate-500">點擊下方組別按鈕進行加扣分，完成後按右側「儲存加分紀錄」同步至試算表</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <input id="bonusReasonInput" type="text" placeholder="輸入加分事由 (例：隨堂搶答、秩序優良)" value="課堂表現加分"
+               class="bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-slate-800 focus:outline-none focus:border-blue-500 w-52 sm:w-64">
+        <button onclick="resetBonusDraft()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm transition">
+          <i class="fa-solid fa-rotate-left mr-1"></i> 歸零重計
+        </button>
+        <button id="saveBonusBtn" onclick="saveBonusPointsToSheets()" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-white font-black text-xs sm:text-sm shadow-sm flex items-center gap-1.5 transition">
+          <i class="fa-solid fa-cloud-arrow-up"></i>
+          <span>儲存加分紀錄</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 2x2 四組加分互動大卡片 -->
+    <div class="flex-1 grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+      <!-- 藍組加分卡 -->
+      <div class="rounded-2xl bg-white border-2 border-blue-400 p-4 sm:p-5 flex flex-col justify-between shadow-sm">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <span class="w-4 h-4 rounded-full bg-blue-600"></span>
+            <h3 class="text-xl sm:text-2xl font-black text-blue-700">藍組 (BLUE)</h3>
+          </div>
+          <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">本次異動</span>
+        </div>
+        <div class="my-4 text-center">
+          <span id="bonusScore-BLUE" class="text-5xl sm:text-6xl font-black font-mono text-blue-600">0</span>
+          <span class="text-lg font-bold text-slate-400 ml-1">分</span>
+        </div>
+        <div class="grid grid-cols-4 gap-2 sm:gap-3">
+          <button onclick="adjustBonusScore('BLUE', -1)" class="py-2.5 sm:py-3 rounded-xl bg-slate-100 hover:bg-rose-100 text-slate-700 hover:text-rose-700 font-black text-base sm:text-lg active:scale-95 transition">-1</button>
+          <button onclick="adjustBonusScore('BLUE', 1)" class="py-2.5 sm:py-3 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-black text-base sm:text-lg active:scale-95 transition">+1</button>
+          <button onclick="adjustBonusScore('BLUE', 2)" class="py-2.5 sm:py-3 rounded-xl bg-blue-100 hover:bg-blue-200 text-blue-800 border border-blue-300 font-black text-base sm:text-lg active:scale-95 transition">+2</button>
+          <button onclick="adjustBonusScore('BLUE', 5)" class="py-2.5 sm:py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-base sm:text-lg shadow-sm active:scale-95 transition">+5</button>
+        </div>
+      </div>
+
+      <!-- 綠組加分卡 -->
+      <div class="rounded-2xl bg-white border-2 border-emerald-400 p-4 sm:p-5 flex flex-col justify-between shadow-sm">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <span class="w-4 h-4 rounded-full bg-emerald-600"></span>
+            <h3 class="text-xl sm:text-2xl font-black text-emerald-700">綠組 (GREEN)</h3>
+          </div>
+          <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">本次異動</span>
+        </div>
+        <div class="my-4 text-center">
+          <span id="bonusScore-GREEN" class="text-5xl sm:text-6xl font-black font-mono text-emerald-600">0</span>
+          <span class="text-lg font-bold text-slate-400 ml-1">分</span>
+        </div>
+        <div class="grid grid-cols-4 gap-2 sm:gap-3">
+          <button onclick="adjustBonusScore('GREEN', -1)" class="py-2.5 sm:py-3 rounded-xl bg-slate-100 hover:bg-rose-100 text-slate-700 hover:text-rose-700 font-black text-base sm:text-lg active:scale-95 transition">-1</button>
+          <button onclick="adjustBonusScore('GREEN', 1)" class="py-2.5 sm:py-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-black text-base sm:text-lg active:scale-95 transition">+1</button>
+          <button onclick="adjustBonusScore('GREEN', 2)" class="py-2.5 sm:py-3 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border border-emerald-300 font-black text-base sm:text-lg active:scale-95 transition">+2</button>
+          <button onclick="adjustBonusScore('GREEN', 5)" class="py-2.5 sm:py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-base sm:text-lg shadow-sm active:scale-95 transition">+5</button>
+        </div>
+      </div>
+
+      <!-- 粉組加分卡 -->
+      <div class="rounded-2xl bg-white border-2 border-pink-400 p-4 sm:p-5 flex flex-col justify-between shadow-sm">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <span class="w-4 h-4 rounded-full bg-pink-600"></span>
+            <h3 class="text-xl sm:text-2xl font-black text-pink-700">粉組 (PINK)</h3>
+          </div>
+          <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-pink-50 text-pink-700 border border-pink-200">本次異動</span>
+        </div>
+        <div class="my-4 text-center">
+          <span id="bonusScore-PINK" class="text-5xl sm:text-6xl font-black font-mono text-pink-600">0</span>
+          <span class="text-lg font-bold text-slate-400 ml-1">分</span>
+        </div>
+        <div class="grid grid-cols-4 gap-2 sm:gap-3">
+          <button onclick="adjustBonusScore('PINK', -1)" class="py-2.5 sm:py-3 rounded-xl bg-slate-100 hover:bg-rose-100 text-slate-700 hover:text-rose-700 font-black text-base sm:text-lg active:scale-95 transition">-1</button>
+          <button onclick="adjustBonusScore('PINK', 1)" class="py-2.5 sm:py-3 rounded-xl bg-pink-50 hover:bg-pink-100 text-pink-700 border border-pink-200 font-black text-base sm:text-lg active:scale-95 transition">+1</button>
+          <button onclick="adjustBonusScore('PINK', 2)" class="py-2.5 sm:py-3 rounded-xl bg-pink-100 hover:bg-pink-200 text-pink-800 border border-pink-300 font-black text-base sm:text-lg active:scale-95 transition">+2</button>
+          <button onclick="adjustBonusScore('PINK', 5)" class="py-2.5 sm:py-3 rounded-xl bg-pink-600 hover:bg-pink-500 text-white font-black text-base sm:text-lg shadow-sm active:scale-95 transition">+5</button>
+        </div>
+      </div>
+
+      <!-- 黃組加分卡 -->
+      <div class="rounded-2xl bg-white border-2 border-amber-400 p-4 sm:p-5 flex flex-col justify-between shadow-sm">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <span class="w-4 h-4 rounded-full bg-amber-500"></span>
+            <h3 class="text-xl sm:text-2xl font-black text-amber-700">黃組 (YELLOW)</h3>
+          </div>
+          <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200">本次異動</span>
+        </div>
+        <div class="my-4 text-center">
+          <span id="bonusScore-YELLOW" class="text-5xl sm:text-6xl font-black font-mono text-amber-600">0</span>
+          <span class="text-lg font-bold text-slate-400 ml-1">分</span>
+        </div>
+        <div class="grid grid-cols-4 gap-2 sm:gap-3">
+          <button onclick="adjustBonusScore('YELLOW', -1)" class="py-2.5 sm:py-3 rounded-xl bg-slate-100 hover:bg-rose-100 text-slate-700 hover:text-rose-700 font-black text-base sm:text-lg active:scale-95 transition">-1</button>
+          <button onclick="adjustBonusScore('YELLOW', 1)" class="py-2.5 sm:py-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 font-black text-base sm:text-lg active:scale-95 transition">+1</button>
+          <button onclick="adjustBonusScore('YELLOW', 2)" class="py-2.5 sm:py-3 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-800 border border-amber-300 font-black text-base sm:text-lg active:scale-95 transition">+2</button>
+          <button onclick="adjustBonusScore('YELLOW', 5)" class="py-2.5 sm:py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-white font-black text-base sm:text-lg shadow-sm active:scale-95 transition">+5</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================================================
+       3-C. 視圖三：整學期點名加分統計表
+       ==================================================== -->
+  <section id="view-stats" class="hidden flex-1 p-3 sm:p-5 flex-col gap-4 overflow-hidden">
+    <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm flex-1 flex flex-col overflow-hidden">
+      <!-- 標題與重整按鈕 -->
+      <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 shrink-0">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center text-xl">
+            <i class="fa-solid fa-table-list"></i>
+          </div>
+          <div>
+            <h2 class="text-lg sm:text-xl font-black text-slate-800">
+              <span id="statsClassTitle" class="text-blue-600">701 班</span> 整學期點名加分統計表
+            </h2>
+            <p class="text-xs text-slate-500">資料即時讀取自試算表 <code class="text-emerald-700 font-bold">Attendance_Log</code> 歷次點名紀錄</p>
+          </div>
+        </div>
+
+        <button onclick="loadSemesterStats(currentClass)" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs sm:text-sm shadow-sm flex items-center gap-1.5 transition">
+          <i class="fa-solid fa-rotate"></i>
+          <span>重新抓取最新統計</span>
+        </button>
+      </div>
+
+      <!-- 滾動表格容器 -->
+      <div class="flex-1 overflow-auto mt-3 rounded-xl border border-slate-200">
+        <table class="w-full text-left border-collapse">
+          <thead class="sticky top-0 z-10 bg-slate-800 text-white text-xs sm:text-sm">
+            <tr>
+              <th class="py-3.5 px-4 font-bold border-r border-slate-700 w-1/3">第幾週（日期）</th>
+              <th class="py-3.5 px-4 font-black text-center bg-blue-700 border-r border-blue-600">🔵 藍組 (BLUE)</th>
+              <th class="py-3.5 px-4 font-black text-center bg-emerald-700 border-r border-emerald-600">🟢 綠組 (GREEN)</th>
+              <th class="py-3.5 px-4 font-black text-center bg-pink-700 border-r border-pink-600">🌸 粉組 (PINK)</th>
+              <th class="py-3.5 px-4 font-black text-center bg-amber-600">🟡 黃組 (YELLOW)</th>
+            </tr>
+          </thead>
+          <tbody id="semesterStatsBody" class="divide-y divide-slate-200 text-sm sm:text-base">
+            <!-- 動態渲染每週紀錄 -->
+          </tbody>
+          <tfoot id="semesterStatsFoot" class="sticky bottom-0 z-10 bg-slate-100 border-t-2 border-slate-400 font-black text-base sm:text-lg">
+            <!-- 動態渲染最後一行加總 -->
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================================================
+       4. 彈窗模組集合 (白底清新卡片風格)
+       ==================================================== -->
+
+  <!-- (A) 系統設定與 Google Apps Script URL 彈窗 -->
+  <div id="settingsModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+    <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 shadow-2xl relative text-left">
+      <div class="flex justify-between items-center pb-3 border-b border-slate-200">
+        <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+          <i class="fa-solid fa-cloud text-blue-600"></i> Google 試算表串接設定
+        </h3>
+        <button onclick="closeSettingsModal()" class="text-slate-400 hover:text-slate-700 text-xl">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="mt-4 space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">
+            Google Apps Script 網頁應用程式網址 (Web App URL)
+          </label>
+          <input id="gasUrlInput" type="url" placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+            class="w-full bg-slate-50 border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-800 focus:outline-none focus:border-blue-500 transition font-mono">
+          <p class="text-xs text-slate-500 mt-1.5">
+            若直接放在 Apps Script 內執行，系統會自動辨識；若是獨立開啟，請貼上發佈部署所獲得的 <code class="text-blue-600 font-bold">/exec</code> 網址。
+          </p>
+        </div>
+
+        <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1.5">
+          <div class="font-bold text-slate-800">🚀 目前連線狀態：</div>
+          <div id="modalConnectionStatus" class="text-amber-600 font-semibold">尚未連線至 Google 試算表 (使用 701/702 示範資料)</div>
+        </div>
+      </div>
+
+      <div class="mt-6 flex justify-end gap-2.5">
+        <button onclick="testAndSaveGasUrl()" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-bold text-sm shadow transition">
+          <i class="fa-solid fa-link mr-1"></i> 儲存並測試連線
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- (B) 學生詳細狀態微調彈窗 -->
+  <div id="studentActionModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+    <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-sm p-5 shadow-2xl text-center">
+      <div class="w-16 h-16 rounded-full mx-auto flex items-center justify-center text-2xl font-black mb-3 shadow" id="modalStudentBadge">
+        00
+      </div>
+      <h3 class="text-xl font-bold text-slate-800" id="modalStudentName">學生姓名</h3>
+      <p class="text-xs text-slate-500 mt-0.5 font-medium" id="modalStudentTeam">所屬組別</p>
+
+      <div class="mt-5 grid grid-cols-3 gap-2">
+        <button onclick="applyStudentStatus('出席')" class="py-2.5 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs flex flex-col items-center gap-1 transition shadow-sm">
+          <i class="fa-solid fa-check text-base"></i>
+          <span>出席 (簽到)</span>
+        </button>
+        <button onclick="applyStudentStatus('請假')" class="py-2.5 px-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-white font-bold text-xs flex flex-col items-center gap-1 transition shadow-sm">
+          <i class="fa-solid fa-user-clock text-base"></i>
+          <span>請假 (扣除)</span>
+        </button>
+        <button onclick="applyStudentStatus('未到')" class="py-2.5 px-2 rounded-xl bg-slate-200 hover:bg-slate-300 active:scale-95 text-slate-700 font-bold text-xs flex flex-col items-center gap-1 transition">
+          <i class="fa-solid fa-xmark text-base"></i>
+          <span>未到 (重置)</span>
+        </button>
+      </div>
+
+      <button onclick="closeStudentActionModal()" class="mt-4 text-xs text-slate-500 hover:text-slate-800">
+        取消返回
+      </button>
+    </div>
+  </div>
+
+  <!-- (C) 送出確認與加分結算預覽彈窗 -->
+  <div id="submitConfirmModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+    <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 shadow-2xl text-left">
+      <h3 class="text-lg font-bold text-slate-800 flex items-center gap-2 pb-3 border-b border-slate-200">
+        <i class="fa-solid fa-cloud-arrow-up text-emerald-600"></i> 上傳點名與加分紀錄
+      </h3>
+
+      <div class="mt-4 space-y-3">
+        <div class="text-sm text-slate-600">
+          即將上傳 <span class="font-bold text-blue-600" id="submitClassTitle">701 班</span> 的點名數據至 Google 試算表：
+        </div>
+
+        <!-- 各組加分預覽清單 -->
+        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2 text-xs" id="submitSummaryPoints">
+          <!-- 動態產生加分預覽 -->
+        </div>
+
+        <div class="text-xs text-slate-500">
+          * 資料將自動寫入 <code class="text-emerald-700 font-bold">Attendance_Log</code> 分頁，並同時累加更新至 <code class="text-indigo-700 font-bold">Score_Board</code> 積分榜。
+        </div>
+      </div>
+
+      <div class="mt-6 flex justify-end gap-2.5">
+        <button onclick="closeSubmitConfirmModal()" class="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold transition">
+          取消
+        </button>
+        <button id="executeUploadBtn" onclick="sendAttendanceToGoogleSheets()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-sm font-bold shadow flex items-center gap-1.5 transition">
+          <i class="fa-solid fa-paper-plane"></i>
+          <span>確認上傳</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- (D) 今日重設確認彈窗 -->
+  <div id="resetConfirmModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+    <div class="bg-white border border-slate-200 rounded-2xl w-full max-w-sm p-6 shadow-2xl text-center">
+      <div class="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center text-xl mx-auto mb-3">
+        <i class="fa-solid fa-triangle-exclamation"></i>
+      </div>
+      <h3 class="text-lg font-bold text-slate-800">確定重設本班點名？</h3>
+      <p class="text-xs text-slate-500 mt-2">
+        這將清除當前班級的所有簽到時間、名次與已標記的狀態，讓學生重新競賽。
+      </p>
+      <div class="mt-5 flex justify-center gap-3">
+        <button onclick="closeResetModal()" class="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold transition">
+          取消
+        </button>
+        <button onclick="executeResetCurrentClass()" class="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 active:scale-95 text-white text-sm font-bold transition">
+          確認清除
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- (E) 浮動提示 Toast -->
+  <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-sm font-semibold shadow-2xl flex items-center gap-2 transition-all duration-300 opacity-0 pointer-events-none translate-y-4">
+    <i id="toastIcon" class="fa-solid fa-circle-check text-emerald-400"></i>
+    <span id="toastMsg">通知訊息</span>
+  </div>
+
+  <!-- ====================================================
+       5. 系統邏輯核心 JavaScript
+       ==================================================== -->
+  <script>
+    /**
+     * ==========================================
+     * A. 系統狀態與資料庫結構
+     * ==========================================
+     */
+    
+    // 組別定義與代表色配色 (HEX, Border, Fill)
+    const TEAMS = {
+      BLUE: {
+        id: 'BLUE',
+        name: '藍組',
+        color: '#2563EB',
+        lightBg: '#EFF6FF',
+        badgeBorder: 'border-blue-400',
+        badgeBg: 'bg-blue-600',
+        textColor: 'text-blue-400'
+      },
+      GREEN: {
+        id: 'GREEN',
+        name: '綠組',
+        color: '#059669',
+        lightBg: '#ECFDF5',
+        badgeBorder: 'border-emerald-400',
+        badgeBg: 'bg-emerald-600',
+        textColor: 'text-emerald-400'
+      },
+      PINK: {
+        id: 'PINK',
+        name: '粉組',
+        color: '#DB2777',
+        lightBg: '#FDF2F8',
+        badgeBorder: 'border-pink-400',
+        badgeBg: 'bg-pink-600',
+        textColor: 'text-pink-400'
+      },
+      YELLOW: {
+        id: 'YELLOW',
+        name: '黃組',
+        color: '#D97706',
+        lightBg: '#FFFBEB',
+        badgeBorder: 'border-amber-400',
+        badgeBg: 'bg-amber-600',
+        textColor: 'text-amber-400'
+      }
+    };
+
+    // 完賽名次加分標準
+    const RANK_POINTS = {
+      1: { name: '第 1 名', medal: '🥇', pts: 5, bg: 'bg-amber-500/20', border: 'border-amber-400/70', text: 'text-amber-600' },
+      2: { name: '第 2 名', medal: '🥈', pts: 3, bg: 'bg-slate-400/20', border: 'border-slate-400/70', text: 'text-slate-700' },
+      3: { name: '第 3 名', medal: '🥉', pts: 2, bg: 'bg-amber-700/20', border: 'border-amber-600/70', text: 'text-amber-700' },
+      4: { name: '第 4 名', medal: '🏅', pts: 1, bg: 'bg-indigo-500/20', border: 'border-indigo-400/70', text: 'text-indigo-700' }
+    };
+
+    // 離線預設示範班級資料 (與 GAS 一鍵建表內容對齊)
+    const MOCK_DATABASE = {
+      '701': [
+        { seatNo: 1, name: '陳小明', team: 'BLUE', note: '組長', status: '未到', checkInTime: null },
+        { seatNo: 2, name: '林大華', team: 'BLUE', note: '', status: '未到', checkInTime: null },
+        { seatNo: 3, name: '張小美', team: 'BLUE', note: '', status: '未到', checkInTime: null },
+        { seatNo: 4, name: '王阿寶', team: 'BLUE', note: '', status: '未到', checkInTime: null },
+        { seatNo: 5, name: '李佳佳', team: 'BLUE', note: '', status: '未到', checkInTime: null },
+        
+        { seatNo: 6, name: '黃志偉', team: 'GREEN', note: '組長', status: '未到', checkInTime: null },
+        { seatNo: 7, name: '周子揚', team: 'GREEN', note: '', status: '未到', checkInTime: null },
+        { seatNo: 8, name: '吳佩佩', team: 'GREEN', note: '', status: '未到', checkInTime: null },
+        { seatNo: 9, name: '徐雅筑', team: 'GREEN', note: '', status: '未到', checkInTime: null },
+        { seatNo: 10, name: '劉冠宇', team: 'GREEN', note: '', status: '未到', checkInTime: null },
+
+        { seatNo: 11, name: '蔡欣怡', team: 'PINK', note: '組長', status: '未到', checkInTime: null },
+        { seatNo: 12, name: '趙少芬', team: 'PINK', note: '', status: '未到', checkInTime: null },
+        { seatNo: 13, name: '孫大聖', team: 'PINK', note: '', status: '未到', checkInTime: null },
+        { seatNo: 14, name: '郭敏敏', team: 'PINK', note: '', status: '未到', checkInTime: null },
+        { seatNo: 15, name: '鄭建華', team: 'PINK', note: '', status: '未到', checkInTime: null },
+
+        { seatNo: 16, name: '何淑芬', team: 'YELLOW', note: '組長', status: '未到', checkInTime: null },
+        { seatNo: 17, name: '潘瑋倫', team: 'YELLOW', note: '', status: '未到', checkInTime: null },
+        { seatNo: 18, name: '方曉涵', team: 'YELLOW', note: '', status: '未到', checkInTime: null },
+        { seatNo: 19, name: '鍾易辰', team: 'YELLOW', note: '', status: '未到', checkInTime: null },
+        { seatNo: 20, name: '蕭敬生', team: 'YELLOW', note: '', status: '未到', checkInTime: null }
+      ],
+      '702': [
+        { seatNo: 1, name: '楊安安', team: 'BLUE', note: '組長', status: '未到', checkInTime: null },
+        { seatNo: 2, name: '許大成', team: 'BLUE', note: '', status: '未到', checkInTime: null },
+        { seatNo: 3, name: '韓小萱', team: 'BLUE', note: '', status: '未到', checkInTime: null },
+        { seatNo: 4, name: '戴志明', team: 'BLUE', note: '', status: '未到', checkInTime: null },
+
+        { seatNo: 5, name: '胡春嬌', team: 'GREEN', note: '組長', status: '未到', checkInTime: null },
+        { seatNo: 6, name: '羅阿生', team: 'GREEN', note: '', status: '未到', checkInTime: null },
+        { seatNo: 7, name: '梁幼祥', team: 'GREEN', note: '', status: '未到', checkInTime: null },
+        { seatNo: 8, name: '簡美玲', team: 'GREEN', note: '', status: '未到', checkInTime: null },
+
+        { seatNo: 9, name: '沈家豪', team: 'PINK', note: '組長', status: '未到', checkInTime: null },
+        { seatNo: 10, name: '柯玉晴', team: 'PINK', note: '', status: '未到', checkInTime: null },
+        { seatNo: 11, name: '彭康平', team: 'PINK', note: '', status: '未到', checkInTime: null },
+        { seatNo: 12, name: '溫國棟', team: 'PINK', note: '', status: '未到', checkInTime: null },
+
+        { seatNo: 13, name: '馮千惠', team: 'YELLOW', note: '組長', status: '未到', checkInTime: null },
+        { seatNo: 14, name: '鄧伯華', team: 'YELLOW', note: '', status: '未到', checkInTime: null },
+        { seatNo: 15, name: '白勝文', team: 'YELLOW', note: '', status: '未到', checkInTime: null },
+        { seatNo: 16, name: '游宗翰', team: 'YELLOW', note: '', status: '未到', checkInTime: null }
+      ]
+    };
+
+    // 運行期全域狀態
+    const DEFAULT_GAS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbw4EsLpOYeUahOqPJAy5_8tQ8ioWzBh9CZMI04vBTagPhVSVdsjMlheDWwk1TDXFds/exec';
+    let activeClasses = ['701', '702'];
+    let currentClass = '701';
+    let currentViewMode = 'rollcall'; // 'rollcall' | 'bonus' | 'stats'
+    let currentStudents = [];
+    let isLeaveMode = false;
+    let isSoundEnabled = true;
+    let gasWebAppUrl = localStorage.getItem('CLASS_ROLLCALL_GAS_URL') || DEFAULT_GAS_WEB_APP_URL;
+    let bonusDraftScores = { BLUE: 0, GREEN: 0, PINK: 0, YELLOW: 0 };
+    
+    // 判斷是否直接執行於 Google Apps Script 網頁應用程式環境中
+    const isGasNative = typeof google !== 'undefined' && google.script && google.script.run;
+    
+    // 各組完賽名次紀錄隊列 (例: ['BLUE', 'GREEN', ...])
+    let teamFinishQueue = [];
+    let teamFinishTimestamps = { BLUE: null, GREEN: null, PINK: null, YELLOW: null };
+
+    // 音效合成器 (Web Audio / Tone.js)
+    let synth = null;
+    let isAudioInitialized = false;
+
+    function initAudio() {
+      if (!isAudioInitialized && window.Tone) {
+        try {
+          Tone.start();
+          synth = new Tone.PolySynth(Tone.Synth, {
+            oscillator: { type: 'triangle' },
+            envelope: { attack: 0.005, decay: 0.1, sustain: 0.3, release: 1 }
+          }).toDestination();
+          synth.volume.value = -6;
+          isAudioInitialized = true;
+        } catch (e) {
+          console.warn('音訊初始化受限', e);
+        }
+      }
+    }
+
+    /**
+     * ==========================================
+     * B. 系統初始化與分頁加載
+     * ==========================================
+     */
+    window.onload = function () {
+      if (isGasNative) {
+        // (1) 原生 Apps Script 環境：自動連線，完全不需要貼網址！
+        updateSyncIndicator('SYNCING', '原生連線試算表中...');
+        fetchClassesNative();
+      } else if (gasWebAppUrl) {
+        // (2) 外部檔案模式，且已設定過網址
+        document.getElementById('gasUrlInput').value = gasWebAppUrl;
+        updateSyncIndicator('ONLINE', '已連接試算表');
+        fetchClassesFromGAS();
+      } else {
+        // (3) 離線示範模式
+        updateSyncIndicator('LOCAL', '示範資料模式 (點擊設定)');
+        renderClassTabs();
+        loadClassData(currentClass);
+      }
+    };
+
+    // 渲染頂部班級切換按鈕
+    function renderClassTabs() {
+      const container = document.getElementById('classTabsContainer');
+      container.innerHTML = '';
+
+      activeClasses.forEach(cls => {
+        const btn = document.createElement('button');
+        const isActive = cls === currentClass;
+        btn.className = `px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition flex items-center gap-1.5 ${
+          isActive
+            ? 'bg-blue-600 text-white shadow-sm'
+            : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
+        }`;
+        btn.innerHTML = `<i class="fa-solid fa-users text-xs opacity-75"></i> <span>${cls} 班</span>`;
+        btn.onclick = () => switchClass(cls);
+        container.appendChild(btn);
+      });
+    }
+
+    // 切換當前班級
+    function switchClass(className) {
+      if (className === currentClass) return;
+      currentClass = className;
+      renderClassTabs();
+      resetBonusDraft(true);
+      
+      if (isGasNative) {
+        fetchRosterNative(className);
+      } else if (gasWebAppUrl) {
+        fetchRosterFromGAS(className);
+      } else {
+        loadClassData(className);
+      }
+
+      if (currentViewMode === 'stats') {
+        loadSemesterStats(className);
+      }
+      showToast(`已切換至 ${className} 班`, 'info');
+    }
+
+    // 切換主畫面分頁視圖 (點名看板 / 小組加分 / 學期加分統計)
+    function switchViewMode(mode) {
+      currentViewMode = mode;
+
+      // 更新導覽按鈕樣式
+      ['rollcall', 'bonus', 'stats'].forEach(m => {
+        const tabBtn = document.getElementById(`navTab-${m}`);
+        if (m === mode) {
+          tabBtn.className = 'px-2.5 sm:px-3 py-1 rounded-lg text-xs sm:text-sm font-bold bg-white text-blue-600 shadow-sm transition flex items-center gap-1.5';
+        } else {
+          tabBtn.className = 'px-2.5 sm:px-3 py-1 rounded-lg text-xs sm:text-sm font-bold text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5';
+        }
+      });
+
+      // 切換顯示區域
+      document.getElementById('view-rollcall').classList.toggle('hidden', mode !== 'rollcall');
+      document.getElementById('rollcallSubToolbar').classList.toggle('hidden', mode !== 'rollcall');
+      document.getElementById('headerUploadRollcallBtn').classList.toggle('hidden', mode !== 'rollcall');
+
+      const bonusView = document.getElementById('view-bonus');
+      if (mode === 'bonus') {
+        bonusView.classList.remove('hidden');
+        bonusView.classList.add('flex');
+        document.getElementById('bonusClassTitle').innerText = `${currentClass} 班`;
+      } else {
+        bonusView.classList.add('hidden');
+        bonusView.classList.remove('flex');
+      }
+
+      const statsView = document.getElementById('view-stats');
+      if (mode === 'stats') {
+        statsView.classList.remove('hidden');
+        statsView.classList.add('flex');
+        loadSemesterStats(currentClass);
+      } else {
+        statsView.classList.add('hidden');
+        statsView.classList.remove('flex');
+      }
+    }
+
+    // 載入班級資料 (本地模式)
+    function loadClassData(className) {
+      // 深度拷貝避免污染
+      const template = MOCK_DATABASE[className] || MOCK_DATABASE['701'];
+      currentStudents = JSON.parse(JSON.stringify(template));
+      resetRaceState();
+      renderAllTeamGrids();
+    }
+
+    // 重設競賽運行狀態
+    function resetRaceState() {
+      teamFinishQueue = [];
+      teamFinishTimestamps = { BLUE: null, GREEN: null, PINK: null, YELLOW: null };
+      
+      // 清空所有卡片的高光樣式與名次標籤
+      ['BLUE', 'GREEN', 'PINK', 'YELLOW'].forEach(t => {
+        const card = document.getElementById(`card-${t}`);
+        if (card) card.classList.remove('winner-glow', 'border-amber-400');
+        
+        const badge = document.getElementById(`badge-rank-${t}`);
+        if (badge) {
+          badge.className = 'hidden';
+          badge.innerText = '';
+        }
+
+        const timeSpan = document.getElementById(`time-${t}`);
+        if (timeSpan) timeSpan.innerText = '';
+      });
+
+      updateRankTicker();
+    }
+
+    /**
+     * ==========================================
+     * C. 渲染四大象限學生圓圈按鈕
+     * ==========================================
+     */
+    function renderAllTeamGrids() {
+      ['BLUE', 'GREEN', 'PINK', 'YELLOW'].forEach(teamId => {
+        renderTeamGrid(teamId);
+      });
+      checkAllTeamsProgress();
+    }
+
+    function renderTeamGrid(teamId) {
+      const container = document.getElementById(`grid-${teamId}`);
+      if (!container) return;
+      container.innerHTML = '';
+
+      const students = currentStudents.filter(s => s.team === teamId);
+      const teamMeta = TEAMS[teamId];
+
+      // 強制分組：第一排最多 4 位同學，其餘安排於第二排
+      const row1Students = students.slice(0, 4);
+      const row2Students = students.slice(4);
+
+      // 建立單一學生卡片
+      const createStudentBadge = (student) => {
+        const badge = document.createElement('div');
+        
+        let statusStyle = '';
+        let statusBadgeIcon = '';
+        let timeLabel = '';
+
+        if (student.status === '出席') {
+          // 已出席狀態：實心填滿代表色
+          statusStyle = `${teamMeta.badgeBg} text-white shadow-md scale-100 ring-2 ring-slate-200`;
+          statusBadgeIcon = `<span class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-white text-emerald-600 flex items-center justify-center text-xs font-black shadow"><i class="fa-solid fa-check"></i></span>`;
+          if (student.checkInTime) {
+            timeLabel = `<span class="text-[10px] font-mono tracking-tighter opacity-90 -mt-0.5">${student.checkInTime}</span>`;
+          }
+        } else if (student.status === '請假') {
+          // 請假狀態：淺灰底虛線框
+          statusStyle = `bg-slate-100 border-2 border-dashed border-slate-400 text-slate-400 opacity-70`;
+          statusBadgeIcon = `<span class="absolute -top-1.5 -right-1.5 px-1.5 py-0.2 rounded-full bg-amber-500 text-white text-[10px] font-black shadow">假</span>`;
+          timeLabel = `<span class="text-[10px] font-mono text-amber-600 font-semibold">免計分母</span>`;
+        } else {
+          // 未到狀態 (白底深字，專屬組別彩色邊框)
+          statusStyle = `bg-white border-2 ${teamMeta.badgeBorder} text-slate-800 hover:bg-slate-50 hover:scale-105 active:scale-95 shadow-sm`;
+          timeLabel = `<span class="text-[10px] text-slate-400 truncate max-w-[50px]">${student.note || '未簽到'}</span>`;
+        }
+
+        // 專屬「假」小圈圈獨立按鈕樣式
+        let leaveBtnStyle = '';
+        if (student.status === '請假') {
+          leaveBtnStyle = 'bg-amber-500 text-white ring-2 ring-amber-300 font-black shadow-sm';
+        } else if (student.status === '出席') {
+          leaveBtnStyle = 'bg-white/90 hover:bg-white text-amber-700 hover:text-amber-800 border border-amber-200 shadow-sm';
+        } else {
+          leaveBtnStyle = 'bg-amber-50 hover:bg-amber-100 text-amber-700 hover:text-amber-800 border border-amber-200 shadow-sm';
+        }
+
+        badge.className = `relative cursor-pointer transition-all duration-200 flex flex-col items-center justify-center rounded-2xl w-full min-w-0 h-16 sm:h-20 md:h-22 p-1 badge-pop ${statusStyle}`;
+        
+        badge.innerHTML = `
+          ${statusBadgeIcon}
+          <span class="text-base sm:text-xl font-black tracking-tight leading-none">${String(student.seatNo).padStart(2, '0')}</span>
+          <div class="flex items-center justify-center gap-1 mt-1 max-w-full px-1">
+            <span class="text-xs sm:text-sm font-semibold truncate max-w-[38px] sm:max-w-[52px]">${student.name}</span>
+            <button type="button" 
+                    title="點擊標記/取消請假"
+                    onclick="event.stopPropagation(); quickToggleLeave(${student.seatNo})"
+                    class="w-4.5 h-4.5 sm:w-5.5 sm:h-5.5 rounded-full text-[10px] sm:text-xs flex items-center justify-center shrink-0 transition active:scale-90 ${leaveBtnStyle}">
+              假
+            </button>
+          </div>
+          ${timeLabel}
+        `;
+
+        badge.onclick = (e) => handleStudentBadgeClick(student);
+        badge.oncontextmenu = (e) => {
+          e.preventDefault();
+          openStudentActionModal(student);
+        };
+
+        return badge;
+      };
+
+      // 第 1 排：固定最多 4 位同學 (採用 4 欄格位對齊)
+      if (row1Students.length > 0) {
+        const row1 = document.createElement('div');
+        row1.className = 'grid grid-cols-4 gap-2 sm:gap-3 w-full shrink-0';
+        row1Students.forEach(s => row1.appendChild(createStudentBadge(s)));
+        container.appendChild(row1);
+      }
+
+      // 第 2 排：放置剩餘所有同學 (若 <= 4 人則維持 4 欄寬度與上方對齊；若超過 4 人則自適應塞在第 2 排不換行)
+      if (row2Students.length > 0) {
+        const row2 = document.createElement('div');
+        const cols = Math.max(4, row2Students.length);
+        row2.className = 'grid gap-2 sm:gap-3 w-full shrink-0';
+        row2.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+        row2Students.forEach(s => row2.appendChild(createStudentBadge(s)));
+        container.appendChild(row2);
+      }
+    }
+
+    /**
+     * ==========================================
+     * D. 學生按鈕點擊互動邏輯
+     * ==========================================
+     */
+    // 學生名字旁「假」小圈圈快速標記函式
+    function quickToggleLeave(seatNo) {
+      initAudio();
+      const student = currentStudents.find(s => s.seatNo === seatNo);
+      if (!student) return;
+
+      if (student.status === '請假') {
+        student.status = '未到';
+        student.checkInTime = null;
+        showToast(`${student.name} 取消請假，已恢復計入分母`, 'info');
+      } else {
+        student.status = '請假';
+        student.checkInTime = null;
+        playBeep('leave');
+        showToast(`${student.name} 已標記為【請假】，自動扣除組別人數分母`, 'warning');
+      }
+
+      // 重新計算進度與檢查完賽名次
+      renderTeamGrid(student.team);
+      checkTeamProgress(student.team);
+    }
+
+    function handleStudentBadgeClick(student) {
+      initAudio();
+
+      if (isLeaveMode) {
+        // 請假模式下：切換「請假」與「未到」
+        if (student.status === '請假') {
+          student.status = '未到';
+          student.checkInTime = null;
+          showToast(`${student.name} 取消請假，已恢復計入分母`, 'info');
+        } else {
+          student.status = '請假';
+          student.checkInTime = null;
+          playBeep('leave');
+          showToast(`${student.name} 已標記為【請假】，自動扣除組別人數分母`, 'warning');
+        }
+      } else {
+        // 正常點名模式：切換「出席」與「未到」
+        if (student.status === '出席') {
+          student.status = '未到';
+          student.checkInTime = null;
+        } else {
+          student.status = '出席';
+          const now = new Date();
+          student.checkInTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+          playBeep('checkin');
+        }
+      }
+
+      // 重新計算進度與檢查完賽名次
+      renderTeamGrid(student.team);
+      checkTeamProgress(student.team);
+    }
+
+    /**
+     * ==========================================
+     * E. 競賽完賽檢驗與名次判定核心邏輯
+     * ==========================================
+     */
+    function checkAllTeamsProgress() {
+      ['BLUE', 'GREEN', 'PINK', 'YELLOW'].forEach(t => checkTeamProgress(t));
+    }
+
+    function checkTeamProgress(teamId) {
+      const students = currentStudents.filter(s => s.team === teamId);
+      const totalStudents = students.length;
+      const leaveCount = students.filter(s => s.status === '請假').length;
+      const presentCount = students.filter(s => s.status === '出席').length;
+      
+      // 有效分母（扣除請假學生）
+      const effectiveTotal = Math.max(0, totalStudents - leaveCount);
+      const percent = effectiveTotal > 0 ? Math.round((presentCount / effectiveTotal) * 100) : 0;
+
+      // 更新進度條 UI
+      const statEl = document.getElementById(`stat-${teamId}`);
+      const percentEl = document.getElementById(`percent-${teamId}`);
+      const barEl = document.getElementById(`bar-${teamId}`);
+      if (statEl) statEl.innerText = `簽到：${presentCount} / ${effectiveTotal} 人 ${leaveCount > 0 ? `(${leaveCount}人請假)` : ''}`;
+      if (percentEl) percentEl.innerText = `${percent}%`;
+      if (barEl) barEl.style.width = `${Math.min(100, percent)}%`;
+
+      const card = document.getElementById(`card-${teamId}`);
+      const rankBadge = document.getElementById(`badge-rank-${teamId}`);
+      const timeSpan = document.getElementById(`time-${teamId}`);
+
+      // 判定是否全員到齊 (100%)
+      if (effectiveTotal > 0 && presentCount >= effectiveTotal) {
+        if (!teamFinishQueue.includes(teamId)) {
+          // 新完賽隊伍進入隊列
+          teamFinishQueue.push(teamId);
+          const now = new Date();
+          const timeString = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+          teamFinishTimestamps[teamId] = timeString;
+
+          const rank = teamFinishQueue.length;
+          handleTeamFinished(teamId, rank, timeString);
+        }
+      } else {
+        // 若學生被取消點名，且該隊伍原本已判定完賽，則自隊列中移除重排
+        if (teamFinishQueue.includes(teamId)) {
+          teamFinishQueue = teamFinishQueue.filter(t => t !== teamId);
+          teamFinishTimestamps[teamId] = null;
+          if (card) card.classList.remove('winner-glow', 'border-amber-400');
+          if (rankBadge) {
+            rankBadge.className = 'hidden';
+            rankBadge.innerText = '';
+          }
+          if (timeSpan) timeSpan.innerText = '';
+          recalculateRanks();
+        }
+      }
+
+      updateRankTicker();
+    }
+
+    // 隊伍剛完賽時的慶祝與特效
+    function handleTeamFinished(teamId, rank, timeString) {
+      const rankData = RANK_POINTS[rank] || { name: `第 ${rank} 名`, medal: '🏅', pts: 0, bg: 'bg-slate-200', border: 'border-slate-400', text: 'text-slate-800' };
+      const teamMeta = TEAMS[teamId];
+      const card = document.getElementById(`card-${teamId}`);
+      const rankBadge = document.getElementById(`badge-rank-${teamId}`);
+      const timeSpan = document.getElementById(`time-${teamId}`);
+
+      if (rankBadge) {
+        rankBadge.className = `px-3 py-0.5 rounded-full text-xs sm:text-sm font-black border ${rankData.bg} ${rankData.border} ${rankData.text} shadow-sm`;
+        rankBadge.innerText = `${rankData.medal} ${rankData.name} (+${rankData.pts}分)`;
+      }
+
+      if (timeSpan) timeSpan.innerText = `⏱ ${timeString}`;
+
+      if (rank === 1) {
+        // 第一名！觸發高光呼吸光暈、噴灑全螢幕彩色紙屑、獲勝音效
+        if (card) card.classList.add('winner-glow', 'border-amber-400');
+        fireConfettiCelebration();
+        playBeep('fanfare');
+        showToast(`🎉 恭喜【${teamMeta.name}】榮獲第 1 名！率先到齊獲得 +5 分！`, 'success');
+      } else {
+        playBeep('finish');
+        showToast(`👏【${teamMeta.name}】全員到齊！榮獲 ${rankData.name} (+${rankData.pts}分)`, 'info');
+      }
+    }
+
+    // 重新排序並刷新剩餘名次標籤
+    function recalculateRanks() {
+      teamFinishQueue.forEach((teamId, index) => {
+        const rank = index + 1;
+        const rankData = RANK_POINTS[rank];
+        const rankBadge = document.getElementById(`badge-rank-${teamId}`);
+        const card = document.getElementById(`card-${teamId}`);
+        
+        if (rankBadge) {
+          rankBadge.className = `px-3 py-0.5 rounded-full text-xs sm:text-sm font-black border ${rankData.bg} ${rankData.border} ${rankData.text} shadow-sm`;
+          rankBadge.innerText = `${rankData.medal} ${rankData.name} (+${rankData.pts}分)`;
+        }
+
+        if (card) {
+          if (rank === 1) {
+            card.classList.add('winner-glow', 'border-amber-400');
+          } else {
+            card.classList.remove('winner-glow', 'border-amber-400');
+          }
+        }
+      });
+    }
+
+    // 更新頂部跑馬燈
+    function updateRankTicker() {
+      const container = document.getElementById('tickerContent');
+      if (!container) return;
+      if (teamFinishQueue.length === 0) {
+        container.innerHTML = `<span class="text-slate-400">尚無隊伍全員到齊</span>`;
+        return;
+      }
+
+      container.innerHTML = teamFinishQueue.map((teamId, idx) => {
+        const rank = idx + 1;
+        const rData = RANK_POINTS[rank];
+        const tMeta = TEAMS[teamId];
+        return `<span class="flex items-center gap-1 ${tMeta.textColor} font-bold">${rData.medal} ${tMeta.name} (+${rData.pts}分)</span>`;
+      }).join('<span class="text-slate-300">➔</span>');
+    }
+
+    /**
+     * ==========================================
+     * F. 慶祝動畫與合成音效
+     * ==========================================
+     */
+    function fireConfettiCelebration() {
+      if (typeof confetti === 'function') {
+        confetti({
+          particleCount: 120,
+          spread: 80,
+          origin: { y: 0.6 }
+        });
+        setTimeout(() => {
+          confetti({
+            particleCount: 80,
+            angle: 60,
+            spread: 55,
+            origin: { x: 0 }
+          });
+          confetti({
+            particleCount: 80,
+            angle: 120,
+            spread: 55,
+            origin: { x: 1 }
+          });
+        }, 250);
+      }
+    }
+
+    function playBeep(type) {
+      if (!isSoundEnabled) return;
+      initAudio();
+      if (!synth) return;
+
+      const now = Tone.now();
+      try {
+        if (type === 'checkin') {
+          synth.triggerAttackRelease('C5', '16n', now);
+        } else if (type === 'leave') {
+          synth.triggerAttackRelease('A3', '8n', now);
+        } else if (type === 'finish') {
+          synth.triggerAttackRelease(['E4', 'G4', 'C5'], '8n', now);
+        } else if (type === 'fanfare') {
+          synth.triggerAttackRelease('C4', '16n', now);
+          synth.triggerAttackRelease('G4', '16n', now + 0.1);
+          synth.triggerAttackRelease('C5', '16n', now + 0.2);
+          synth.triggerAttackRelease(['E5', 'G5', 'C6'], '4n', now + 0.35);
+        }
+      } catch (err) {
+        console.warn('音訊播放暫未就緒', err);
+      }
+    }
+
+    function toggleSound() {
+      isSoundEnabled = !isSoundEnabled;
+      const icon = document.getElementById('soundIcon');
+      const text = document.getElementById('soundText');
+
+      if (isSoundEnabled) {
+        icon.className = 'fa-solid fa-volume-high text-emerald-600';
+        text.innerText = '音效開啟';
+        initAudio();
+        showToast('音效已開啟', 'info');
+      } else {
+        icon.className = 'fa-solid fa-volume-xmark text-slate-400';
+        text.innerText = '音效靜音';
+        showToast('音效已靜音', 'info');
+      }
+    }
+
+    /**
+     * ==========================================
+     * G. 請假模式、重設本班與全螢幕操作
+     * ==========================================
+     */
+    function toggleLeaveMode() {
+      isLeaveMode = !isLeaveMode;
+      const btn = document.getElementById('leaveModeBtn');
+      const statusText = document.getElementById('leaveModeStatus');
+
+      if (isLeaveMode) {
+        btn.classList.remove('bg-slate-100', 'text-slate-700', 'border-slate-300');
+        btn.classList.add('bg-amber-500', 'text-white', 'border-amber-600', 'shadow-sm');
+        statusText.innerText = '開啟中 (點擊座號設為請假)';
+        statusText.className = 'text-white font-black underline';
+        showToast('⚠️ 已啟用「請假標記模式」，點擊學生圓圈可標記請假', 'warning');
+      } else {
+        btn.classList.add('bg-slate-100', 'text-slate-700', 'border-slate-300');
+        btn.classList.remove('bg-amber-500', 'text-white', 'border-amber-600', 'shadow-sm');
+        statusText.innerText = '關閉';
+        statusText.className = 'text-slate-500';
+        showToast('已恢復正常點名模式', 'info');
+      }
+    }
+
+    function openResetModal() {
+      document.getElementById('resetConfirmModal').classList.remove('hidden');
+    }
+
+    function closeResetModal() {
+      document.getElementById('resetConfirmModal').classList.add('hidden');
+    }
+
+    function executeResetCurrentClass() {
+      currentStudents.forEach(s => {
+        s.status = '未到';
+        s.checkInTime = null;
+      });
+      resetRaceState();
+      renderAllTeamGrids();
+      closeResetModal();
+      showToast(`已清除 ${currentClass} 班的所有點名紀錄`, 'info');
+    }
+
+    function toggleFullScreen() {
+      const icon = document.getElementById('fullScreenIcon');
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().then(() => {
+          icon.className = 'fa-solid fa-compress text-sm';
+        }).catch(err => {
+          showToast('無法進入全螢幕模式', 'warning');
+        });
+      } else {
+        if (document.exitFullscreen) {
+          document.exitFullscreen().then(() => {
+            icon.className = 'fa-solid fa-expand text-sm';
+          });
+        }
+      }
+    }
+
+    /**
+     * ==========================================
+     * H. 學生微調選單彈窗 (長按/右鍵呼叫)
+     * ==========================================
+     */
+    let editingStudent = null;
+
+    function openStudentActionModal(student) {
+      editingStudent = student;
+      const teamMeta = TEAMS[student.team];
+      
+      const badge = document.getElementById('modalStudentBadge');
+      badge.innerText = String(student.seatNo).padStart(2, '0');
+      badge.style.backgroundColor = teamMeta.color;
+      badge.style.color = '#FFFFFF';
+
+      document.getElementById('modalStudentName').innerText = student.name;
+      document.getElementById('modalStudentTeam').innerText = `${teamMeta.name} (${student.team}) - 目前狀態：${student.status}`;
+
+      document.getElementById('studentActionModal').classList.remove('hidden');
+    }
+
+    function closeStudentActionModal() {
+      editingStudent = null;
+      document.getElementById('studentActionModal').classList.add('hidden');
+    }
+
+    function applyStudentStatus(status) {
+      if (!editingStudent) return;
+      
+      editingStudent.status = status;
+      if (status === '出席') {
+        const now = new Date();
+        editingStudent.checkInTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+      } else {
+        editingStudent.checkInTime = null;
+      }
+
+      renderTeamGrid(editingStudent.team);
+      checkTeamProgress(editingStudent.team);
+      closeStudentActionModal();
+      showToast(`已將 ${editingStudent.name} 狀態更新為【${status}】`, 'info');
+    }
+
+    /**
+     * ==========================================
+     * I. 送出至 Google Sheets 試算表
+     * ==========================================
+     */
+    function openSubmitConfirmModal() {
+      document.getElementById('submitClassTitle').innerText = `${currentClass} 班`;
+      const container = document.getElementById('submitSummaryPoints');
+
+      // 產生各組加分摘要
+      const teamPoints = calculateTeamPoints();
+      container.innerHTML = ['BLUE', 'GREEN', 'PINK', 'YELLOW'].map(t => {
+        const meta = TEAMS[t];
+        const rankIdx = teamFinishQueue.indexOf(t);
+        const rankStr = rankIdx > -1 ? `第 ${rankIdx + 1} 名` : '未完賽';
+        const pts = teamPoints[t] || 0;
+        return `
+          <div class="flex justify-between items-center py-1 border-b border-slate-200">
+            <span class="${meta.textColor} font-bold">${meta.name} (${rankStr})</span>
+            <span class="font-mono text-emerald-600 font-bold">+${pts} 分</span>
+          </div>
+        `;
+      }).join('');
+
+      document.getElementById('submitConfirmModal').classList.remove('hidden');
+    }
+
+    function closeSubmitConfirmModal() {
+      document.getElementById('submitConfirmModal').classList.add('hidden');
+    }
+
+    function calculateTeamPoints() {
+      const points = { BLUE: 0, GREEN: 0, PINK: 0, YELLOW: 0 };
+      teamFinishQueue.forEach((teamId, idx) => {
+        const rank = idx + 1;
+        if (RANK_POINTS[rank]) {
+          points[teamId] = RANK_POINTS[rank].pts;
+        }
+      });
+      return points;
+    }
+
+    async function sendAttendanceToGoogleSheets() {
+      const btn = document.getElementById('executeUploadBtn');
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 上傳同步中...`;
+
+      const teamPoints = calculateTeamPoints();
+      const records = currentStudents.map(s => {
+        const teamRankIndex = teamFinishQueue.indexOf(s.team);
+        const teamRank = teamRankIndex > -1 ? teamRankIndex + 1 : null;
+        const earnedPoints = teamPoints[s.team] || 0;
+
+        return {
+          seatNo: s.seatNo,
+          name: s.name,
+          team: s.team,
+          status: s.status,
+          checkInTime: s.checkInTime || '-',
+          teamRank: teamRank,
+          earnedPoints: earnedPoints
+        };
+      });
+
+      const payload = {
+        className: currentClass,
+        timestamp: new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' }),
+        date: new Date().toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' }),
+        teamPoints: teamPoints,
+        records: records
+      };
+
+      // 原生 GAS 環境呼叫
+      if (isGasNative) {
+        google.script.run
+          .withSuccessHandler(function (result) {
+            btn.disabled = false;
+            btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> 確認上傳`;
+            closeSubmitConfirmModal();
+            if (result && result.status === 'success') {
+              showToast(`✅ ${result.message}`, 'success');
+            } else {
+              showToast(`❌ 寫入失敗: ${result ? result.message : '未知錯誤'}`, 'warning');
+            }
+          })
+          .withFailureHandler(function (err) {
+            btn.disabled = false;
+            btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> 確認上傳`;
+            closeSubmitConfirmModal();
+            showToast('試算表寫入失敗，請確認存取權限！', 'warning');
+          })
+          .apiSaveAttendance(payload);
+        return;
+      }
+
+      if (!gasWebAppUrl) {
+        // 未設定 GAS 網址：以本地模擬儲存
+        setTimeout(() => {
+          btn.disabled = false;
+          btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> 確認上傳`;
+          closeSubmitConfirmModal();
+          showToast(`[本機模擬] ${currentClass} 班點名紀錄與加分已確認保存！`, 'success');
+        }, 700);
+        return;
+      }
+
+      // 發送 POST 至 Google Apps Script Web App
+      try {
+        const response = await fetch(gasWebAppUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload)
+        });
+        const result = await response.json();
+
+        if (result.status === 'success') {
+          showToast(`✅ ${result.message || '資料已成功儲存至 Google 試算表！'}`, 'success');
+        } else {
+          showToast(`❌ 試算表回傳錯誤: ${result.message}`, 'warning');
+        }
+      } catch (err) {
+        console.error('上傳至 Google 試算表失敗', err);
+        showToast('連線失敗，請確認 Apps Script 部署設定與存取權限！', 'warning');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fa-solid fa-paper-plane"></i> 確認上傳`;
+        closeSubmitConfirmModal();
+      }
+    }
+
+    /**
+     * ==========================================
+     * K. Google Apps Script 資料拉取 (原生 GAS 與外部 Fetch)
+     * ==========================================
+     */
+    // (1) 原生 GAS 呼叫 (完全免網址、無 CORS 限制)
+    function fetchClassesNative() {
+      google.script.run
+        .withSuccessHandler(function (result) {
+          if (result && result.status === 'success' && Array.isArray(result.classes) && result.classes.length > 0) {
+            activeClasses = result.classes;
+            if (!activeClasses.includes(currentClass)) {
+              currentClass = activeClasses[0];
+            }
+            renderClassTabs();
+            fetchRosterNative(currentClass);
+            updateSyncIndicator('ONLINE', '已同步 Google 試算表');
+          } else {
+            showToast('未讀取到班級分頁，請確認已執行 setupSpreadsheet', 'warning');
+            updateSyncIndicator('LOCAL', '請確認試算表分頁');
+            renderClassTabs();
+            loadClassData(currentClass);
+          }
+        })
+        .withFailureHandler(function (err) {
+          console.error(err);
+          updateSyncIndicator('OFFLINE', '連線異常 (示範模式)');
+          renderClassTabs();
+          loadClassData(currentClass);
+        })
+        .apiGetClasses();
+    }
+
+    function fetchRosterNative(className) {
+      updateSyncIndicator('SYNCING', `載入 ${className} 名冊中...`);
+      google.script.run
+        .withSuccessHandler(function (result) {
+          if (result && result.status === 'success' && Array.isArray(result.students)) {
+            currentStudents = result.students.map(s => ({
+              seatNo: s.seatNo,
+              name: s.name,
+              team: s.team || 'BLUE',
+              note: s.note || '',
+              status: '未到',
+              checkInTime: null
+            }));
+            resetRaceState();
+            renderAllTeamGrids();
+            updateSyncIndicator('ONLINE', '已同步 Google 試算表');
+            showToast(`已成功載入 ${className} 班名冊 (${currentStudents.length}人)`, 'success');
+          } else {
+            showToast(result ? result.message : '名冊讀取失敗', 'warning');
+          }
+        })
+        .withFailureHandler(function (err) {
+          console.error(err);
+          updateSyncIndicator('OFFLINE', '名冊讀取失敗');
+        })
+        .apiGetRoster(className);
+    }
+
+    // (2) 外部 URL Fetch 呼叫
+    async function fetchClassesFromGAS() {
+      if (!gasWebAppUrl) return;
+      updateSyncIndicator('SYNCING', '正在拉取班級清單...');
+      
+      try {
+        const res = await fetch(`${gasWebAppUrl}?action=getClasses`);
+        const json = await res.json();
+        
+        if (json.status === 'success' && Array.isArray(json.classes) && json.classes.length > 0) {
+          activeClasses = json.classes;
+          if (!activeClasses.includes(currentClass)) {
+            currentClass = activeClasses[0];
+          }
+          renderClassTabs();
+          fetchRosterFromGAS(currentClass);
+          updateSyncIndicator('ONLINE', '已同步 Google 試算表');
+        } else {
+          throw new Error('回傳無有效班級');
+        }
+      } catch (e) {
+        console.warn('拉取 GAS 班級清單失敗，退回示範資料', e);
+        updateSyncIndicator('OFFLINE', '連線異常 (示範模式)');
+        renderClassTabs();
+        loadClassData(currentClass);
+      }
+    }
+
+    async function fetchRosterFromGAS(className) {
+      if (!gasWebAppUrl) {
+        loadClassData(className);
+        return;
+      }
+
+      updateSyncIndicator('SYNCING', `載入 ${className} 名冊中...`);
+      try {
+        const res = await fetch(`${gasWebAppUrl}?action=getRoster&class=${encodeURIComponent(className)}`);
+        const json = await res.json();
+
+        if (json.status === 'success' && Array.isArray(json.students)) {
+          currentStudents = json.students.map(s => ({
+            seatNo: s.seatNo,
+            name: s.name,
+            team: s.team || 'BLUE',
+            note: s.note || '',
+            status: '未到',
+            checkInTime: null
+          }));
+          resetRaceState();
+          renderAllTeamGrids();
+          updateSyncIndicator('ONLINE', '已同步 Google 試算表');
+          showToast(`已成功載入 ${className} 班名冊 (${currentStudents.length}人)`, 'success');
+        } else {
+          throw new Error(json.message || '無學生名冊');
+        }
+      } catch (err) {
+        console.warn('從試算表讀取名冊失敗，使用本機示範資料', err);
+        updateSyncIndicator('OFFLINE', '讀取失敗 (示範模式)');
+        loadClassData(className);
+      }
+    }
+
+    function refreshCurrentClassRoster() {
+      if (currentViewMode === 'stats') {
+        loadSemesterStats(currentClass);
+        return;
+      }
+      if (isGasNative) {
+        fetchRosterNative(currentClass);
+      } else if (gasWebAppUrl) {
+        fetchRosterFromGAS(currentClass);
+      } else {
+        loadClassData(currentClass);
+        showToast(`已重新載入 ${currentClass} 班示範名單`, 'info');
+      }
+    }
+
+    /**
+     * ==========================================
+     * K-1. 小組課堂加分與學期統計分頁邏輯
+     * ==========================================
+     */
+    function adjustBonusScore(teamId, delta) {
+      initAudio();
+      bonusDraftScores[teamId] = (bonusDraftScores[teamId] || 0) + delta;
+      const el = document.getElementById(`bonusScore-${teamId}`);
+      const val = bonusDraftScores[teamId];
+      el.innerText = val > 0 ? `+${val}` : `${val}`;
+      if (delta > 0) playBeep('checkin');
+    }
+
+    function resetBonusDraft(silent = false) {
+      bonusDraftScores = { BLUE: 0, GREEN: 0, PINK: 0, YELLOW: 0 };
+      ['BLUE', 'GREEN', 'PINK', 'YELLOW'].forEach(t => {
+        const el = document.getElementById(`bonusScore-${t}`);
+        if (el) el.innerText = '0';
+      });
+      if (!silent) showToast('已將本次小組異動分數歸零', 'info');
+    }
+
+    async function saveBonusPointsToSheets() {
+      const hasChange = Object.values(bonusDraftScores).some(v => v !== 0);
+      if (!hasChange) {
+        showToast('請先為至少一個組別加減分數再儲存！', 'warning');
+        return;
+      }
+
+      const btn = document.getElementById('saveBonusBtn');
+      const reason = document.getElementById('bonusReasonInput').value.trim() || '課堂表現加分';
+      btn.disabled = true;
+      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> 儲存中...`;
+
+      const payload = {
+        action: 'saveBonus',
+        className: currentClass,
+        teamPoints: bonusDraftScores,
+        reason: reason
+      };
+
+      if (isGasNative) {
+        google.script.run
+          .withSuccessHandler(function (result) {
+            btn.disabled = false;
+            btn.innerHTML = `<i class="fa-solid fa-cloud-arrow-up"></i> <span>儲存加分紀錄</span>`;
+            if (result && result.status === 'success') {
+              playBeep('finish');
+              showToast(`✅ ${result.message}`, 'success');
+              resetBonusDraft(true);
+            } else {
+              showToast(`❌ 儲存失敗: ${result ? result.message : '未知錯誤'}`, 'warning');
+            }
+          })
+          .withFailureHandler(function (err) {
+            btn.disabled = false;
+            btn.innerHTML = `<i class="fa-solid fa-cloud-arrow-up"></i> <span>儲存加分紀錄</span>`;
+            showToast('試算表寫入失敗，請確認權限！', 'warning');
+          })
+          .apiSaveBonusPoints(payload);
+        return;
+      }
+
+      if (!gasWebAppUrl) {
+        setTimeout(() => {
+          btn.disabled = false;
+          btn.innerHTML = `<i class="fa-solid fa-cloud-arrow-up"></i> <span>儲存加分紀錄</span>`;
+          playBeep('finish');
+          showToast(`[本機模擬] ${currentClass} 班小組加分已確認保存！`, 'success');
+          resetBonusDraft(true);
+        }, 500);
+        return;
+      }
+
+      try {
+        const res = await fetch(gasWebAppUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload)
+        });
+        const result = await res.json();
+        if (result.status === 'success') {
+          playBeep('finish');
+          showToast(`✅ ${result.message}`, 'success');
+          resetBonusDraft(true);
+        } else {
+          showToast(`❌ 錯誤: ${result.message}`, 'warning');
+        }
+      } catch (err) {
+        showToast('連線失敗，請檢查 Apps Script 部署狀態！', 'warning');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = `<i class="fa-solid fa-cloud-arrow-up"></i> <span>儲存加分紀錄</span>`;
+      }
+    }
+
+    // 載入整學期點名加分統計表
+    async function loadSemesterStats(className) {
+      document.getElementById('statsClassTitle').innerText = `${className} 班`;
+      const tbody = document.getElementById('semesterStatsBody');
+      const tfoot = document.getElementById('semesterStatsFoot');
+
+      tbody.innerHTML = `<tr><td colspan="5" class="py-10 text-center text-slate-400 font-semibold"><i class="fa-solid fa-spinner fa-spin mr-2"></i>正在從試算表讀取整學期點名加分明細...</td></tr>`;
+      tfoot.innerHTML = '';
+
+      if (isGasNative) {
+        google.script.run
+          .withSuccessHandler(function (result) {
+            if (result && result.status === 'success') {
+              renderSemesterStatsTable(result.weeks || []);
+            } else {
+              tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-rose-500">讀取失敗：${result ? result.message : '未知錯誤'}</td></tr>`;
+            }
+          })
+          .withFailureHandler(function () {
+            tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-rose-500">無法連接 Google 試算表</td></tr>`;
+          })
+          .apiGetSemesterStats(className);
+        return;
+      }
+
+      if (!gasWebAppUrl) {
+        // 離線示範統計資料
+        const mockWeeks = [
+          { weekLabel: '第 1 週 (2026/09/02)', BLUE: 5, GREEN: 3, PINK: 2, YELLOW: 1 },
+          { weekLabel: '第 2 週 (2026/09/09)', BLUE: 3, GREEN: 5, PINK: 1, YELLOW: 2 },
+          { weekLabel: '第 3 週 (2026/09/16)', BLUE: 2, GREEN: 3, PINK: 5, YELLOW: 1 }
+        ];
+        renderSemesterStatsTable(mockWeeks);
+        return;
+      }
+
+      try {
+        const res = await fetch(`${gasWebAppUrl}?action=getSemesterStats&class=${encodeURIComponent(className)}`);
+        const result = await res.json();
+        if (result.status === 'success') {
+          renderSemesterStatsTable(result.weeks || []);
+        } else {
+          tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-rose-500">讀取失敗：${result.message}</td></tr>`;
+        }
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-rose-500">連線失敗，請確認 Apps Script 設定</td></tr>`;
+      }
+    }
+
+    function renderSemesterStatsTable(weeks) {
+      const tbody = document.getElementById('semesterStatsBody');
+      const tfoot = document.getElementById('semesterStatsFoot');
+
+      if (!weeks || weeks.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" class="py-10 text-center text-slate-400 font-semibold">本班目前尚無點名加分歷史紀錄</td></tr>`;
+        tfoot.innerHTML = `
+          <tr>
+            <td class="py-3.5 px-4 text-slate-800 border-r border-slate-300">學期總分加總</td>
+            <td class="py-3.5 px-4 text-center text-blue-700 border-r border-slate-300">0 分</td>
+            <td class="py-3.5 px-4 text-center text-emerald-700 border-r border-slate-300">0 分</td>
+            <td class="py-3.5 px-4 text-center text-pink-700 border-r border-slate-300">0 分</td>
+            <td class="py-3.5 px-4 text-center text-amber-700">0 分</td>
+          </tr>
+        `;
+        return;
+      }
+
+      let sumBlue = 0, sumGreen = 0, sumPink = 0, sumYellow = 0;
+
+      tbody.innerHTML = weeks.map((w, idx) => {
+        const b = Number(w.BLUE || 0);
+        const g = Number(w.GREEN || 0);
+        const p = Number(w.PINK || 0);
+        const y = Number(w.YELLOW || 0);
+        sumBlue += b;
+        sumGreen += g;
+        sumPink += p;
+        sumYellow += y;
+
+        const rowBg = idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70';
+        return `
+          <tr class="${rowBg} hover:bg-blue-50/40 transition">
+            <td class="py-3 px-4 font-bold text-slate-700 border-r border-slate-200">${w.weekLabel}</td>
+            <td class="py-3 px-4 text-center font-mono font-bold text-blue-600 border-r border-slate-200">${b > 0 ? `+${b}` : b}</td>
+            <td class="py-3 px-4 text-center font-mono font-bold text-emerald-600 border-r border-slate-200">${g > 0 ? `+${g}` : g}</td>
+            <td class="py-3 px-4 text-center font-mono font-bold text-pink-600 border-r border-slate-200">${p > 0 ? `+${p}` : p}</td>
+            <td class="py-3 px-4 text-center font-mono font-bold text-amber-600">${y > 0 ? `+${y}` : y}</td>
+          </tr>
+        `;
+      }).join('');
+
+      // 最後一行顯示加總
+      tfoot.innerHTML = `
+        <tr>
+          <td class="py-3.5 px-4 text-slate-900 border-r border-slate-300">🏆 學期點名加總</td>
+          <td class="py-3.5 px-4 text-center font-mono text-blue-700 bg-blue-50 border-r border-slate-300">${sumBlue} 分</td>
+          <td class="py-3.5 px-4 text-center font-mono text-emerald-700 bg-emerald-50 border-r border-slate-300">${sumGreen} 分</td>
+          <td class="py-3.5 px-4 text-center font-mono text-pink-700 bg-pink-50 border-r border-slate-300">${sumPink} 分</td>
+          <td class="py-3.5 px-4 text-center font-mono text-amber-700 bg-amber-50">${sumYellow} 分</td>
+        </tr>
+      `;
+    }
+
+    /**
+     * ==========================================
+     * L. 系統設定彈窗與連線狀態指示燈
+     * ==========================================
+     */
+    function openSettingsModal() {
+      const modalStatus = document.getElementById('modalConnectionStatus');
+      if (isGasNative) {
+        modalStatus.innerText = '🟢 已處於 Apps Script 原生環境，系統已自動綁定此試算表，無需設定網址！';
+        modalStatus.className = 'text-emerald-600 font-bold';
+      }
+      document.getElementById('settingsModal').classList.remove('hidden');
+    }
+
+    function closeSettingsModal() {
+      document.getElementById('settingsModal').classList.add('hidden');
+    }
+
+    async function testAndSaveGasUrl() {
+      const input = document.getElementById('gasUrlInput').value.trim();
+      const statusLabel = document.getElementById('modalConnectionStatus');
+      
+      if (!input) {
+        gasWebAppUrl = DEFAULT_GAS_WEB_APP_URL;
+        localStorage.removeItem('CLASS_ROLLCALL_GAS_URL');
+        document.getElementById('gasUrlInput').value = DEFAULT_GAS_WEB_APP_URL;
+        statusLabel.innerText = '已恢復預設 Google Apps Script 網址並重新連線...';
+        statusLabel.className = 'text-blue-600 font-semibold';
+        closeSettingsModal();
+        fetchClassesFromGAS();
+        showToast('已恢復預設試算表連線網址', 'info');
+        return;
+      }
+
+      statusLabel.innerText = '正在測試連線中，請稍候...';
+      statusLabel.className = 'text-blue-600 font-semibold animate-pulse';
+
+      try {
+        const testRes = await fetch(`${input}?action=getClasses`);
+        const json = await testRes.json();
+
+        if (json.status === 'success') {
+          gasWebAppUrl = input;
+          localStorage.setItem('CLASS_ROLLCALL_GAS_URL', input);
+          statusLabel.innerText = '✅ 連線成功！已抓取到試算表分頁！';
+          statusLabel.className = 'text-emerald-600 font-bold';
+          updateSyncIndicator('ONLINE', '已同步 Google 試算表');
+          
+          setTimeout(() => {
+            closeSettingsModal();
+            fetchClassesFromGAS();
+            showToast('Google 試算表 API 串接成功！', 'success');
+          }, 600);
+        } else {
+          throw new Error('API 回應未成功');
+        }
+      } catch (err) {
+        statusLabel.innerText = '❌ 連線失敗！請檢查 Web App 網址與存取權限是否設為「所有人」。';
+        statusLabel.className = 'text-rose-600 font-bold';
+        showToast('無法連接該 Apps Script 網址，請確認權限！', 'warning');
+      }
+    }
+
+    function updateSyncIndicator(mode, text) {
+      const dot = document.getElementById('statusDot');
+      const label = document.getElementById('statusText');
+      label.innerText = text;
+
+      if (mode === 'ONLINE') {
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+      } else if (mode === 'SYNCING') {
+        dot.className = 'w-2 h-2 rounded-full bg-blue-400 animate-ping';
+      } else if (mode === 'OFFLINE') {
+        dot.className = 'w-2 h-2 rounded-full bg-rose-400';
+      } else {
+        dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+      }
+    }
+
+    /**
+     * ==========================================
+     * M. 自訂 Toast 提示條 (防止使用原生 alert)
+     * ==========================================
+     */
+    let toastTimer = null;
+    function showToast(message, type = 'info') {
+      const toast = document.getElementById('toast');
+      const icon = document.getElementById('toastIcon');
+      const msg = document.getElementById('toastMsg');
+
+      msg.innerText = message;
+      if (type === 'success') {
+        icon.className = 'fa-solid fa-circle-check text-emerald-400';
+      } else if (type === 'warning') {
+        icon.className = 'fa-solid fa-triangle-exclamation text-amber-400';
+      } else {
+        icon.className = 'fa-solid fa-circle-info text-blue-400';
+      }
+
+      toast.classList.remove('opacity-0', 'pointer-events-none', 'translate-y-4');
+      toast.classList.add('opacity-100', 'translate-y-0');
+
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove('opacity-100', 'translate-y-0');
+        toast.classList.add('opacity-0', 'pointer-events-none', 'translate-y-4');
+      }, 3200);
+    }
+  </script>
+</body>
+</html>
